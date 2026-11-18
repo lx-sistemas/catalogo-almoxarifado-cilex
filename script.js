@@ -3,20 +3,16 @@
 
   const CONFIG = {
     API_URL: 'https://script.google.com/macros/s/AKfycbwiWoLsxOemc1dtwOwsn5YdPdU11Mp8YZMjFjRKh0ms1eNlkIFSUyzc9y-zkhiCxyUq/exec',
-    PIN_CORRETO: '8486',
+    AUTH_USER: 'almox',
+    AUTH_PASS: '2026',
+    AUTH_STORAGE_KEY: 'catalogo_almox_logged_in_v1',
     BATCH_SIZE: 50,
     MAX_IMAGE_DIMENSION: 1600,
     IMAGE_JPEG_QUALITY: 0.9,
-    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v28',
+    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v28', 
     THEME_STORAGE_KEY: 'catalogo_estoque_theme',
     IMAGE_EXTENSIONS: ['jpg', 'png', 'jpeg', 'webp', 'jfif', 'avif', 'gif'],
-    SCROLL_STEP: 260,
-
-    // CONTROLE DA SENSIBILIDADE DO CABEÇALHO
-    SCROLL_THRESHOLD: 35,
-    SCROLL_HIDE_DISTANCE: 16,
-    SCROLL_SHOW_DISTANCE: 12,
-    SCROLL_TRANSITION_GUARD: 260
+    SCROLL_STEP: 260
   };
 
   const state = {
@@ -27,22 +23,22 @@
     selectedFamily: 'TODOS',
     searchQuery: '',
     currentTheme: 'light',
-    isLoading: false
+    isLoading: false,
+    isAuthenticated: localStorage.getItem(CONFIG.AUTH_STORAGE_KEY) === 'true'
   };
 
   let acaoDeCameraPendente = null;
-  let searchTimeout = null;
-  let lastScrollY = window.scrollY;
-  let scrollTicking = false;
-  let accumulatedScroll = 0;
-  let headerTransitionUntil = 0;
+  let itemParaExcluir = null;
+  let cardParaExcluir = null;
+  let itemParaEditarLocal = null;
+  let cardParaEditarLocal = null;
 
   const DOM = {
     html: document.documentElement,
-    body: document.body,
     searchInput: document.getElementById('search-input'),
     searchClearBtn: document.getElementById('search-clear-btn'),
     btnSyncApi: document.getElementById('btn-sync-api'),
+    btnAuthToggle: document.getElementById('btn-auth-toggle'),
     themeToggleBtn: document.getElementById('theme-toggle-btn'),
     themeIcon: document.getElementById('theme-icon'),
     itemsCounter: document.getElementById('items-counter'),
@@ -57,155 +53,141 @@
   };
 
   function normalizeString(str) {
-    return str
-      ? String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
-      : '';
-  }
-
-  function escapeHtml(str) {
-    return str
-      ? String(str)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#039;')
-      : '';
+    return str ? String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() : '';
   }
 
   function showToast(msg, dur = 3500) {
-    if (!DOM.toast) return;
     DOM.toast.textContent = msg;
     DOM.toast.classList.add('show');
     clearTimeout(DOM.toast._t);
     DOM.toast._t = setTimeout(() => DOM.toast.classList.remove('show'), dur);
   }
 
-  // ==========================================================
-  // CABEÇALHO INTELIGENTE
-  // ==========================================================
+  function escapeHtml(str) {
+    return str ? String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') : '';
+  }
 
-  function updateHeaderOnScroll() {
-    const currentScrollY = Math.max(0, window.scrollY || 0);
-    const difference = currentScrollY - lastScrollY;
-    const now = Date.now();
-
-    if (now < headerTransitionUntil) {
-      lastScrollY = currentScrollY;
-      accumulatedScroll = 0;
-      scrollTicking = false;
-      return;
+  function saveLocalCache() {
+    try {
+      const rawToSave = state.allItems.map(i => ({
+        codigo: i.codigo,
+        familia: i.familia,
+        descricao: i.descricao,
+        unidade: i.unidade,
+        localizacao: i.localizacao,
+        foto: i.foto,
+        foto2: i.foto2
+      }));
+      localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(rawToSave));
+    } catch (e) {
+      console.warn('Não foi possível atualizar o cache local:', e);
     }
+  }
 
-    if (Math.abs(difference) < 1) {
-      scrollTicking = false;
-      return;
-    }
-
-    const movingDown = difference > 0;
-    const alreadyHidden = DOM.body.classList.contains('scrolled-down');
-
-    if (currentScrollY <= 15) {
-      if (alreadyHidden) {
-        setHeaderCollapsed(false, currentScrollY);
-      } else {
-        lastScrollY = currentScrollY;
-        accumulatedScroll = 0;
-      }
-
-      scrollTicking = false;
-      return;
-    }
-
-    if (movingDown && !alreadyHidden && currentScrollY > CONFIG.SCROLL_THRESHOLD) {
-      accumulatedScroll = Math.max(0, accumulatedScroll) + difference;
-
-      if (accumulatedScroll >= CONFIG.SCROLL_HIDE_DISTANCE) {
-        setHeaderCollapsed(true, currentScrollY);
-      }
-
-    } else if (!movingDown && alreadyHidden) {
-      accumulatedScroll = Math.min(0, accumulatedScroll) + difference;
-
-      if (Math.abs(accumulatedScroll) >= CONFIG.SCROLL_SHOW_DISTANCE) {
-        setHeaderCollapsed(false, currentScrollY);
-      }
-
+  // CONTROLE DE LOGIN / LOGOUT
+  function updateAuthButtonUI() {
+    if (!DOM.btnAuthToggle) return;
+    if (state.isAuthenticated) {
+      DOM.btnAuthToggle.innerHTML = '🔓 Sair (almox)';
+      DOM.btnAuthToggle.classList.add('logged-in');
+      DOM.btnAuthToggle.title = 'Clique para sair do modo de edição';
     } else {
-      accumulatedScroll = 0;
+      DOM.btnAuthToggle.innerHTML = '🔒 Entrar';
+      DOM.btnAuthToggle.classList.remove('logged-in');
+      DOM.btnAuthToggle.title = 'Fazer login para editar fotos e localizações';
     }
-
-    lastScrollY = currentScrollY;
-    scrollTicking = false;
   }
 
-  function setHeaderCollapsed(collapsed, currentScrollY) {
-    const alreadyCollapsed = DOM.body.classList.contains('scrolled-down');
+  function initAuth() {
+    updateAuthButtonUI();
 
-    if (collapsed === alreadyCollapsed) return;
+    DOM.btnAuthToggle.addEventListener('click', () => {
+      if (state.isAuthenticated) {
+        if (confirm('Deseja sair do modo de edição do Almoxarifado?')) {
+          state.isAuthenticated = false;
+          localStorage.removeItem(CONFIG.AUTH_STORAGE_KEY);
+          updateAuthButtonUI();
+          applyFilters();
+          showToast('🔒 Você saiu do modo de edição.');
+        }
+      } else {
+        document.getElementById('loginErrorMsg').style.display = 'none';
+        document.getElementById('loginUser').value = '';
+        document.getElementById('loginPass').value = '';
+        document.getElementById('loginModal').classList.add('active');
+        setTimeout(() => document.getElementById('loginUser').focus(), 100);
+      }
+    });
 
-    DOM.body.classList.toggle('scrolled-down', collapsed);
+    document.getElementById('btnCancelLogin').addEventListener('click', () => {
+      document.getElementById('loginModal').classList.remove('active');
+    });
 
-    accumulatedScroll = 0;
-    lastScrollY = currentScrollY;
+    document.getElementById('loginForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const user = document.getElementById('loginUser').value.trim().toLowerCase();
+      const pass = document.getElementById('loginPass').value.trim();
 
-    headerTransitionUntil = Date.now() + CONFIG.SCROLL_TRANSITION_GUARD;
+      if (user === CONFIG.AUTH_USER && pass === CONFIG.AUTH_PASS) {
+        state.isAuthenticated = true;
+        localStorage.setItem(CONFIG.AUTH_STORAGE_KEY, 'true');
+        document.getElementById('loginModal').classList.remove('active');
+        updateAuthButtonUI();
+        applyFilters();
+        showToast('✅ Login realizado! Modo de edição liberado.');
+      } else {
+        document.getElementById('loginErrorMsg').style.display = 'block';
+      }
+    });
   }
+
+  // SCROLL DO HEADER
+  let lastScrollY = window.scrollY;
+  let scrollLocked = false;
 
   window.addEventListener('scroll', () => {
-    if (!scrollTicking) {
-      window.requestAnimationFrame(updateHeaderOnScroll);
-      scrollTicking = true;
+    if (scrollLocked) return;
+    const currentScrollY = window.scrollY;
+    const diff = currentScrollY - lastScrollY;
+
+    if (Math.abs(diff) > 8) {
+      if (currentScrollY > 40 && diff > 0) {
+        document.body.classList.add('scrolled-down');
+        scrollLocked = true;
+        setTimeout(() => { scrollLocked = false; }, 300);
+      } else if (diff < 0 || currentScrollY <= 15) {
+        document.body.classList.remove('scrolled-down');
+        scrollLocked = true;
+        setTimeout(() => { scrollLocked = false; }, 300);
+      }
+      lastScrollY = currentScrollY;
     }
   }, { passive: true });
 
-  // ==========================================================
-  // TEMA CLARO E ESCURO
-  // ==========================================================
+  // TEMA CLARO / ESCURO
+  function initTheme() {
+    const saved = localStorage.getItem(CONFIG.THEME_STORAGE_KEY);
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(saved ? saved : (prefersDark ? 'dark' : 'light'));
+    DOM.themeToggleBtn.addEventListener('click', () => applyTheme(state.currentTheme === 'dark' ? 'light' : 'dark'));
+  }
 
   function applyTheme(theme) {
     state.currentTheme = theme;
-
     if (theme === 'dark') {
       DOM.html.setAttribute('data-theme', 'dark');
       DOM.html.classList.add('dark-mode');
-
-      if (DOM.themeIcon) DOM.themeIcon.textContent = '☀️';
-
+      DOM.themeIcon.textContent = '☀️';
     } else {
       DOM.html.removeAttribute('data-theme');
       DOM.html.classList.remove('dark-mode');
-
-      if (DOM.themeIcon) DOM.themeIcon.textContent = '🌙';
+      DOM.themeIcon.textContent = '🌙';
     }
-
     localStorage.setItem(CONFIG.THEME_STORAGE_KEY, theme);
   }
 
-  function initTheme() {
-    const saved = localStorage.getItem(CONFIG.THEME_STORAGE_KEY);
-
-    const prefersDark = window.matchMedia &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches;
-
-    applyTheme(saved || (prefersDark ? 'dark' : 'light'));
-
-    if (DOM.themeToggleBtn) {
-      DOM.themeToggleBtn.addEventListener('click', () => {
-        applyTheme(state.currentTheme === 'dark' ? 'light' : 'dark');
-      });
-    }
-  }
-
-  // ==========================================================
-  // CARREGAMENTO
-  // ==========================================================
-
   function showLoading(show) {
-    if (!DOM.loadingState || !DOM.productsGrid || !DOM.emptyState) return;
-
     DOM.loadingState.style.display = show ? 'block' : 'none';
-
     if (show) {
       DOM.productsGrid.style.display = 'none';
       DOM.emptyState.style.display = 'none';
@@ -216,84 +198,52 @@
 
   async function fetchCatalogFromApi(forceRefresh = false) {
     let hasCache = false;
-
     if (!forceRefresh) {
       try {
         const cached = localStorage.getItem(CONFIG.STORAGE_CACHE_KEY);
-
         if (cached) {
           processRawItems(JSON.parse(cached));
           showLoading(false);
           hasCache = true;
         }
-
-      } catch (error) {
-        console.warn('Não foi possível ler o cache local:', error);
-      }
+      } catch (e) {}
     }
-
     if (!hasCache || forceRefresh) showLoading(true);
 
     try {
-      const response = await fetch(
-        `${CONFIG.API_URL}?t=${Date.now()}`,
-        { cache: 'no-store' }
-      );
-
-      if (!response.ok) throw new Error(`Erro HTTP ${response.status}`);
-
-      const data = await response.json();
-
-      if (Array.isArray(data) && data.length) {
-        localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(data));
-        processRawItems(data);
-
-      } else if (Array.isArray(data)) {
-        processRawItems(data);
+      const res = await fetch(`${CONFIG.API_URL}?t=${new Date().getTime()}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.length) {
+          localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(data));
+          processRawItems(data);
+        }
       }
-
-    } catch (error) {
-      console.warn('Conexão instável. Mantendo os dados locais.', error);
-
-      if (!hasCache) {
-        showToast('Não foi possível carregar o catálogo. Verifique a conexão.');
-      }
-
+    } catch (e) {
+      console.warn('Conexão instável. Mantendo dados locais.');
     } finally {
       showLoading(false);
     }
   }
 
-  if (DOM.btnSyncApi) {
-    DOM.btnSyncApi.addEventListener('click', () => {
-      showToast('Atualizando os dados...');
-      localStorage.removeItem(CONFIG.STORAGE_CACHE_KEY);
-      fetchCatalogFromApi(true);
-    });
-  }
-
-  // ==========================================================
-  // PROCESSAMENTO DOS PRODUTOS
-  // ==========================================================
+  DOM.btnSyncApi.onclick = () => {
+    showToast('Atualizando dados do catálogo...');
+    localStorage.removeItem(CONFIG.STORAGE_CACHE_KEY);
+    fetchCatalogFromApi(true);
+  };
 
   function processRawItems(raw) {
-    if (!Array.isArray(raw)) return;
-
-    state.allItems = raw.map((item, index) => ({
-      id: index,
-      codigo: String(item.codigo || item.CÓDIGO || '').trim(),
-      familia: String(item.familia || 'GERAL').trim(),
-      descricao: String(item.descricao || '').trim(),
-      unidade: String(item.unidade || 'UN').trim(),
-      localizacao: String(item.localizacao || '-').trim(),
-      foto: String(item.foto || '').trim(),
-      foto2: String(item.foto2 || '').trim(),
-
-      searchIndex: normalizeString(
-        `${item.codigo || item.CÓDIGO || ''} ${item.descricao || ''} ${item.familia || ''} ${item.localizacao || ''}`
-      )
-
-    })).filter(item => item.codigo || item.descricao);
+    state.allItems = raw.map((i, idx) => ({
+      id: idx,
+      codigo: String(i.codigo || i.CÓDIGO || '').trim(),
+      familia: String(i.familia || 'GERAL').trim(),
+      descricao: String(i.descricao || '').trim(),
+      unidade: String(i.unidade || 'UN').trim(),
+      localizacao: String(i.localizacao || '-').trim(),
+      foto: String(i.foto || '').trim(),
+      foto2: String(i.foto2 || '').trim(),
+      searchIndex: normalizeString(`${i.codigo} ${i.descricao} ${i.familia} ${i.localizacao}`)
+    })).filter(i => i.codigo || i.descricao);
 
     extractFamilies();
     renderCategories();
@@ -301,504 +251,280 @@
   }
 
   function extractFamilies() {
-    const families = new Set();
-
-    state.allItems.forEach(item => {
-      if (item.familia) families.add(item.familia);
-    });
-
-    state.families = Array.from(families).sort(
-      (a, b) => a.localeCompare(b, 'pt-BR')
-    );
+    const s = new Set();
+    state.allItems.forEach(i => { if (i.familia) s.add(i.familia); });
+    state.families = Array.from(s).sort();
   }
-
-  // ==========================================================
-  // FILTROS DE CATEGORIA
-  // ==========================================================
 
   function updateCarouselArrows() {
-    if (!DOM.filterCategories || !DOM.btnScrollLeft || !DOM.btnScrollRight) return;
-
     const scrollLeft = DOM.filterCategories.scrollLeft;
-
-    const maxScroll = Math.max(
-      0,
-      DOM.filterCategories.scrollWidth - DOM.filterCategories.clientWidth
-    );
-
-    DOM.btnScrollLeft.classList.toggle('is-hidden', scrollLeft <= 2);
-    DOM.btnScrollRight.classList.toggle('is-hidden', scrollLeft >= maxScroll - 2);
+    const maxScroll = Math.max(0, DOM.filterCategories.scrollWidth - DOM.filterCategories.clientWidth);
+    if (scrollLeft <= 2) { DOM.btnScrollLeft.style.opacity = '0'; DOM.btnScrollLeft.style.pointerEvents = 'none'; } 
+    else { DOM.btnScrollLeft.style.opacity = '1'; DOM.btnScrollLeft.style.pointerEvents = 'auto'; }
+    if (scrollLeft >= maxScroll - 2) { DOM.btnScrollRight.style.opacity = '0'; DOM.btnScrollRight.style.pointerEvents = 'none'; } 
+    else { DOM.btnScrollRight.style.opacity = '1'; DOM.btnScrollRight.style.pointerEvents = 'auto'; }
   }
+  DOM.filterCategories.addEventListener('scroll', updateCarouselArrows);
+  window.addEventListener('resize', updateCarouselArrows);
 
   function renderCategories() {
-    if (!DOM.filterCategories) return;
-
     DOM.filterCategories.innerHTML = '';
+    const btnTodos = document.createElement('button');
+    btnTodos.className = `filter-btn ${state.selectedFamily === 'TODOS' ? 'active' : ''}`;
+    btnTodos.textContent = 'TODOS';
+    btnTodos.onclick = () => { state.selectedFamily = 'TODOS'; renderCategories(); applyFilters(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    DOM.filterCategories.appendChild(btnTodos);
 
-    const createFilterButton = (family, label) => {
-      const button = document.createElement('button');
-
-      button.type = 'button';
-
-      button.className =
-        `filter-btn ${state.selectedFamily === family ? 'active' : ''}`;
-
-      button.textContent = label;
-
-      button.onclick = () => {
-        state.selectedFamily = family;
-
-        renderCategories();
-        applyFilters();
-
-        window.scrollTo({
-          top: 0,
-          behavior: 'smooth'
-        });
-      };
-
-      return button;
-    };
-
-    DOM.filterCategories.appendChild(
-      createFilterButton('TODOS', 'TODOS')
-    );
-
-    state.families.forEach(family => {
-      DOM.filterCategories.appendChild(
-        createFilterButton(family, family)
-      );
+    state.families.forEach(f => {
+      const b = document.createElement('button');
+      b.className = `filter-btn ${state.selectedFamily === f ? 'active' : ''}`;
+      b.textContent = f;
+      b.dataset.family = f;
+      b.onclick = () => { state.selectedFamily = f; renderCategories(); applyFilters(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+      DOM.filterCategories.appendChild(b);
     });
-
     setTimeout(updateCarouselArrows, 100);
   }
 
-  if (DOM.filterCategories) {
-    DOM.filterCategories.addEventListener(
-      'scroll',
-      updateCarouselArrows,
-      { passive: true }
-    );
-  }
+  DOM.btnScrollLeft.onclick = () => DOM.filterCategories.scrollBy({ left: -CONFIG.SCROLL_STEP, behavior: 'smooth' });
+  DOM.btnScrollRight.onclick = () => DOM.filterCategories.scrollBy({ left: CONFIG.SCROLL_STEP, behavior: 'smooth' });
 
-  window.addEventListener('resize', updateCarouselArrows);
-
-  if (DOM.btnScrollLeft) {
-    DOM.btnScrollLeft.onclick = () => {
-      DOM.filterCategories.scrollBy({
-        left: -CONFIG.SCROLL_STEP,
-        behavior: 'smooth'
-      });
-    };
-  }
-
-  if (DOM.btnScrollRight) {
-    DOM.btnScrollRight.onclick = () => {
-      DOM.filterCategories.scrollBy({
-        left: CONFIG.SCROLL_STEP,
-        behavior: 'smooth'
-      });
-    };
-  }
-
-  // ==========================================================
-  // PESQUISA
-  // ==========================================================
-
-  if (DOM.searchInput) {
-    DOM.searchInput.addEventListener('input', event => {
-      clearTimeout(searchTimeout);
-
-      searchTimeout = setTimeout(() => {
-        state.searchQuery = event.target.value;
-
-        if (DOM.searchClearBtn) {
-          DOM.searchClearBtn.style.display =
-            state.searchQuery ? 'block' : 'none';
-        }
-
-        applyFilters();
-
-        window.scrollTo({
-          top: 0,
-          behavior: 'smooth'
-        });
-
-      }, 150);
-    });
-  }
-
-  if (DOM.searchClearBtn) {
-    DOM.searchClearBtn.onclick = () => {
-      DOM.searchInput.value = '';
-      state.searchQuery = '';
-
-      DOM.searchClearBtn.style.display = 'none';
-
+  let searchTimeout;
+  DOM.searchInput.addEventListener('input', (e) => {
+    clearTimeout(searchTimeout);
+    searchTimeout = setTimeout(() => {
+      state.searchQuery = e.target.value;
+      DOM.searchClearBtn.style.display = state.searchQuery ? 'block' : 'none';
       applyFilters();
-
-      window.scrollTo({
-        top: 0,
-        behavior: 'smooth'
-      });
-    };
-  }
-
-  // ==========================================================
-  // APLICAÇÃO DOS FILTROS
-  // ==========================================================
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 150);
+  });
+  DOM.searchClearBtn.onclick = () => {
+    DOM.searchInput.value = '';
+    state.searchQuery = '';
+    DOM.searchClearBtn.style.display = 'none';
+    applyFilters();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   function applyFilters() {
-    const terms = state.searchQuery
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map(normalizeString);
-
-    state.filteredItems = state.allItems.filter(item => {
-      if (
-        state.selectedFamily !== 'TODOS' &&
-        item.familia !== state.selectedFamily
-      ) {
-        return false;
-      }
-
-      if (
-        terms.length > 0 &&
-        !terms.every(term => item.searchIndex.includes(term))
-      ) {
-        return false;
-      }
-
+    const terms = state.searchQuery.trim().split(/\s+/).filter(Boolean).map(normalizeString);
+    state.filteredItems = state.allItems.filter(i => {
+      if (state.selectedFamily !== 'TODOS' && i.familia !== state.selectedFamily) return false;
+      if (terms.length > 0 && !terms.every(t => i.searchIndex.includes(t))) return false;
       return true;
     });
-
     state.displayedCount = 0;
-
     DOM.productsGrid.innerHTML = '';
-
     if (state.filteredItems.length === 0) {
       DOM.emptyState.style.display = 'block';
       DOM.scrollSentinel.style.display = 'none';
-
     } else {
       DOM.emptyState.style.display = 'none';
       renderBatch();
     }
-
     updateCounter();
   }
-
-  // ==========================================================
-  // RENDERIZAÇÃO EM LOTES
-  // ==========================================================
 
   function renderBatch() {
-    const max = Math.min(
-      state.displayedCount + CONFIG.BATCH_SIZE,
-      state.filteredItems.length
-    );
-
+    const max = Math.min(state.displayedCount + CONFIG.BATCH_SIZE, state.filteredItems.length);
     if (state.displayedCount >= max) return;
-
-    const fragment = document.createDocumentFragment();
-
+    const frag = document.createDocumentFragment();
     for (let i = state.displayedCount; i < max; i++) {
-      fragment.appendChild(createCard(state.filteredItems[i]));
+      frag.appendChild(createCard(state.filteredItems[i]));
     }
-
-    DOM.productsGrid.appendChild(fragment);
-
+    DOM.productsGrid.appendChild(frag);
     state.displayedCount = max;
-
-    DOM.scrollSentinel.style.display =
-      max < state.filteredItems.length ? 'block' : 'none';
-
+    DOM.scrollSentinel.style.display = max < state.filteredItems.length ? 'block' : 'none';
     updateCounter();
   }
 
-  if (DOM.scrollSentinel) {
-    DOM.scrollSentinel.onclick = renderBatch;
-
-    new IntersectionObserver(entries => {
-      if (entries[0].isIntersecting) {
-        renderBatch();
-      }
-    }, {
-      rootMargin: '300px'
-    }).observe(DOM.scrollSentinel);
-  }
+  DOM.scrollSentinel.onclick = renderBatch;
+  new IntersectionObserver((e) => { if (e[0].isIntersecting) renderBatch(); }, { rootMargin: '300px' }).observe(DOM.scrollSentinel);
 
   function updateCounter() {
-    if (!DOM.itemsCounter) return;
-
-    DOM.itemsCounter.innerHTML =
-      `<span class="counter-num">${state.displayedCount}</span> / ${state.filteredItems.length}`;
+    DOM.itemsCounter.innerHTML = `<span class="counter-num">${state.displayedCount}</span> / ${state.filteredItems.length}`;
   }
 
-  // ==========================================================
-  // CRIAÇÃO DOS CARDS
-  // ==========================================================
-
+  // CRIAÇÃO DO CARD
   function createCard(item) {
     const card = document.createElement('article');
-
     card.className = 'product-card';
     card.dataset.codigo = item.codigo;
 
     const hasPhotoData = Boolean(item.foto);
+    const imgSrc1 = hasPhotoData ? item.foto : `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[0]}`;
+    const imgSrc2 = item.foto2 ? item.foto2 : `${encodeURIComponent(item.codigo)}_2.${CONFIG.IMAGE_EXTENSIONS[0]}`;
 
-    const imgSrc1 = hasPhotoData
-      ? item.foto
-      : `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[0]}`;
-
-    const imgSrc2 = item.foto2
-      ? item.foto2
-      : `${encodeURIComponent(item.codigo)}_2.${CONFIG.IMAGE_EXTENSIONS[0]}`;
-
-    card.dataset.hasPhoto1 =
-      hasPhotoData ? 'true' : 'false';
-
-    card.dataset.hasPhoto2 =
-      item.foto2 ? 'true' : 'false';
+    card.dataset.hasPhoto1 = hasPhotoData ? 'true' : 'false';
+    card.dataset.hasPhoto2 = Boolean(item.foto2) ? 'true' : 'false';
 
     card.innerHTML = `
       <div class="card-media-wrapper" title="Deslize para os lados para alternar fotos">
-
+        <!-- Container Foto 1 -->
         <div class="card-image-container container-1">
-          <div class="image-placeholder ph-1">
-            <div class="spinner-small"></div>
-          </div>
-
-          <img
-            class="card-image img-1"
-            src="${imgSrc1}"
-            alt="${escapeHtml(item.descricao)}"
-            style="opacity:0;"
-            data-ext-index="0"
-            data-has-api="${hasPhotoData}"
-          >
+          <div class="image-placeholder ph-1"><div class="spinner-small"></div></div>
+          <img class="card-image img-1" src="${imgSrc1}" alt="${escapeHtml(item.descricao)}" style="opacity: 0;" data-ext-index="0" data-has-api="${hasPhotoData}">
         </div>
-
-        <div class="card-image-container container-2" style="display:none;">
-
-          <div class="image-placeholder ph-2" style="display:none;">
-            <div class="spinner-small"></div>
-          </div>
-
-          <img
-            class="card-image img-2"
-            src="${imgSrc2}"
-            alt="${escapeHtml(item.descricao)} (Detalhe)"
-            style="display:none; opacity:0;"
-            data-ext-index="0"
-          >
+        
+        <!-- Container Foto 2 -->
+        <div class="card-image-container container-2" style="display: none;">
+          <div class="image-placeholder ph-2" style="display:none;"><div class="spinner-small"></div></div>
+          <img class="card-image img-2" src="${imgSrc2}" alt="${escapeHtml(item.descricao)} (Detalhe)" style="display: none; opacity: 0;" data-ext-index="0" data-has-api="${Boolean(item.foto2)}">
         </div>
-
-        <div class="photo-dots"
-          style="display:none; position:absolute; bottom:8px; left:50%; transform:translateX(-50%); gap:6px; z-index:10;">
-
-          <div class="dot dot-1"
-            style="width:8px;height:8px;border-radius:50%;background:#fff;box-shadow:0 0 4px rgba(0,0,0,.6);">
-          </div>
-
-          <div class="dot dot-2"
-            style="width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.4);box-shadow:0 0 4px rgba(0,0,0,.6);">
-          </div>
-
+        
+        <!-- Bolinhas indicadoras -->
+        <div class="photo-dots" style="display:none; position:absolute; bottom:8px; left:50%; transform:translateX(-50%); gap:6px; z-index:10;">
+          <div class="dot dot-1" style="width:8px; height:8px; border-radius:50%; background:#ffffff; box-shadow:0 0 4px rgba(0,0,0,0.6);"></div>
+          <div class="dot dot-2" style="width:8px; height:8px; border-radius:50%; background:rgba(255,255,255,0.4); box-shadow:0 0 4px rgba(0,0,0,0.6);"></div>
         </div>
       </div>
-
+      
       <div class="card-body">
-
         <div class="card-badges">
           <span class="badge badge-family">${escapeHtml(item.familia)}</span>
           <span class="badge badge-um">${escapeHtml(item.unidade)}</span>
         </div>
-
-        <h3 class="card-title-desc" title="${escapeHtml(item.descricao)}">
-          ${escapeHtml(item.descricao)}
-        </h3>
-
+        <h3 class="card-title-desc" title="${escapeHtml(item.descricao)}">${escapeHtml(item.descricao)}</h3>
         <div class="card-metadata">
-          <div class="meta-box meta-box-codigo">
-            Cód: ${escapeHtml(item.codigo)}
-          </div>
-
+          <div class="meta-box meta-box-codigo">Cód: ${escapeHtml(item.codigo)}</div>
           <div class="meta-box meta-box-local">
-            📍 ${escapeHtml(item.localizacao)}
+            <span>📍 <span class="local-text">${escapeHtml(item.localizacao)}</span></span>
+            ${state.isAuthenticated ? `<button type="button" class="btn-edit-local" title="Editar Localização">✏️</button>` : ''}
           </div>
         </div>
-
-        <div class="card-actions-container"
-          style="display:flex;gap:8px;width:100%;">
-        </div>
-
+        
+        <div class="card-actions-container"></div>
       </div>
     `;
 
     const img1 = card.querySelector('.img-1');
     const img2 = card.querySelector('.img-2');
     const ph1 = card.querySelector('.ph-1');
+    const container1 = card.querySelector('.container-1');
     const container2 = card.querySelector('.container-2');
     const wrapper = card.querySelector('.card-media-wrapper');
     const dots = card.querySelector('.photo-dots');
     const dot1 = card.querySelector('.dot-1');
     const dot2 = card.querySelector('.dot-2');
     const containerBtn = card.querySelector('.card-actions-container');
+    const btnEditLocal = card.querySelector('.btn-edit-local');
 
-    // ========================================================
-    // ATUALIZAÇÃO DE VISIBILIDADE E BOTÕES
-    // ========================================================
+    if (btnEditLocal) {
+      btnEditLocal.onclick = (e) => {
+        e.stopPropagation();
+        abrirModalEditarLocal(item, card);
+      };
+    }
 
     card.updateVisibility = function () {
-      const has1 = card.dataset.hasPhoto1 === 'true';
-      const has2 = card.dataset.hasPhoto2 === 'true';
+      const h1 = card.dataset.hasPhoto1 === 'true';
+      const h2 = card.dataset.hasPhoto2 === 'true';
 
-      if (has1 && has2) {
+      // Gerencia exibição das imagens
+      if (h1 && h2) {
         dots.style.display = 'flex';
+        container1.style.display = 'flex';
+        container2.style.display = 'flex';
+        ph1.style.display = 'none';
+        img1.style.display = 'block';
+        img2.style.display = 'block';
+      } else if (h1 && !h2) {
+        dots.style.display = 'none';
+        container1.style.display = 'flex';
+        container2.style.display = 'none';
+        ph1.style.display = 'none';
+        img1.style.display = 'block';
+      } else if (!h1 && h2) {
+        dots.style.display = 'none';
+        container1.style.display = 'none';
         container2.style.display = 'flex';
         img2.style.display = 'block';
-
+        img2.style.opacity = '1';
       } else {
         dots.style.display = 'none';
+        container1.style.display = 'flex';
         container2.style.display = 'none';
-      }
-
-      if (!has1 && !has2) {
         img1.style.display = 'none';
+        img2.style.display = 'none';
         ph1.style.display = 'flex';
-
-        ph1.innerHTML = `
-          <div class="no-photo-content">
-            <svg width="36" height="36" viewBox="0 0 24 24"
-              fill="none" stroke="currentColor"
-              stroke-width="1.5" stroke-linecap="round"
-              stroke-linejoin="round">
-
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-              <circle cx="8.5" cy="8.5" r="1.5"></circle>
-              <polyline points="21 15 16 10 5 21"></polyline>
-
-            </svg>
-
-            <span>Sem foto</span>
-          </div>
-        `;
-
-      } else {
-        ph1.style.display = 'none';
-
-        if (has1) {
-          img1.style.display = 'block';
-        }
+        ph1.innerHTML = `<div style="display:flex; flex-direction:column; align-items:center; gap:8px; color:var(--text-muted);"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg><span style="font-size: 0.8rem; font-weight: 600;">Sem foto</span></div>`;
       }
 
-      if (!has1 && !has2) {
+      // SE NÃO ESTIVER LOGADO: Esconde todos os botões de edição
+      if (!state.isAuthenticated) {
+        containerBtn.style.display = 'none';
+        containerBtn.innerHTML = '';
+        return;
+      }
+
+      // SE ESTIVER LOGADO: Mostra botões profissionais (Azul para Alterar, Verde para Adicionar, Vermelho para Excluir)
+      containerBtn.style.display = 'flex';
+
+      if (!h1 && !h2) {
         containerBtn.innerHTML = `
-          <button type="button" class="whatsapp-action-btn btn-p1">
-            📸 Adicionar foto
-          </button>
+          <button type="button" class="whatsapp-action-btn btn-p1">📸 Adicionar foto 1</button>
         `;
-
-      } else if (has1 && !has2) {
+      } else if (h1 && !h2) {
         containerBtn.innerHTML = `
-          <button type="button" class="btn-secundario btn-p1">
-            Alterar foto 1
-          </button>
-
-          <button type="button" class="whatsapp-action-btn btn-p2">
-            📸 Adicionar foto 2
-          </button>
+          <button type="button" class="btn-alterar-azul btn-p1">📷 Alterar foto 1</button>
+          <button type="button" class="whatsapp-action-btn btn-p2">📸 Adicionar foto 2</button>
+          <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
         `;
-
-      } else if (!has1 && has2) {
+      } else if (!h1 && h2) {
         containerBtn.innerHTML = `
-          <button type="button" class="whatsapp-action-btn btn-p1">
-            📸 Adicionar foto 1
-          </button>
-
-          <button type="button" class="btn-secundario btn-p2">
-            Alterar foto 2
-          </button>
+          <button type="button" class="whatsapp-action-btn btn-p1">📸 Adicionar foto 1</button>
+          <button type="button" class="btn-alterar-azul btn-p2">📷 Alterar foto 2</button>
+          <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
         `;
-
       } else {
         containerBtn.innerHTML = `
-          <button type="button" class="btn-secundario btn-p1">
-            Alterar foto 1
-          </button>
-
-          <button type="button" class="btn-secundario btn-p2">
-            Alterar foto 2
-          </button>
+          <button type="button" class="btn-alterar-azul btn-p1">📷 Alterar foto 1</button>
+          <button type="button" class="btn-alterar-azul btn-p2">📷 Alterar foto 2</button>
+          <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
         `;
       }
 
-      const button1 = containerBtn.querySelector('.btn-p1');
-      const button2 = containerBtn.querySelector('.btn-p2');
+      const b1 = containerBtn.querySelector('.btn-p1');
+      if (b1) b1.onclick = (e) => { e.stopPropagation(); handleUpload(item, card, b1, 1); };
 
-      if (button1) {
-        button1.onclick = event => {
-          event.stopPropagation();
-          handleUpload(item, card, button1, 1);
-        };
-      }
+      const b2 = containerBtn.querySelector('.btn-p2');
+      if (b2) b2.onclick = (e) => { e.stopPropagation(); handleUpload(item, card, b2, 2); };
 
-      if (button2) {
-        button2.onclick = event => {
-          event.stopPropagation();
-          handleUpload(item, card, button2, 2);
-        };
-      }
+      const bDel = containerBtn.querySelector('.btn-del');
+      if (bDel) bDel.onclick = (e) => { e.stopPropagation(); abrirModalExcluirFoto(item, card); };
     };
 
-    // ========================================================
-    // SWIPE ENTRE FOTOS
-    // ========================================================
-
+    // SWIPE LATERAL NAS FOTOS
     wrapper.addEventListener('scroll', () => {
-      if (
-        card.dataset.hasPhoto1 !== 'true' ||
-        card.dataset.hasPhoto2 !== 'true'
-      ) return;
-
-      const secondPhotoActive =
-        wrapper.scrollLeft > wrapper.clientWidth / 2;
-
-      dot1.style.background =
-        secondPhotoActive ? 'rgba(255,255,255,.4)' : '#fff';
-
-      dot2.style.background =
-        secondPhotoActive ? '#fff' : 'rgba(255,255,255,.4)';
-
-    }, { passive: true });
-
-    wrapper.addEventListener('click', () => {
-      if (
-        card.dataset.hasPhoto1 === 'true' &&
-        card.dataset.hasPhoto2 === 'true'
-      ) {
-        const nextPosition =
-          wrapper.scrollLeft < wrapper.clientWidth / 2
-            ? wrapper.clientWidth
-            : 0;
-
-        wrapper.scrollTo({
-          left: nextPosition,
-          behavior: 'smooth'
-        });
+      if (card.dataset.hasPhoto1 === 'true' && card.dataset.hasPhoto2 === 'true') {
+        const scrollLeft = wrapper.scrollLeft;
+        const width = wrapper.clientWidth;
+        if (scrollLeft > width / 2) {
+          dot1.style.background = 'rgba(255,255,255,0.4)';
+          dot2.style.background = '#ffffff';
+        } else {
+          dot1.style.background = '#ffffff';
+          dot2.style.background = 'rgba(255,255,255,0.4)';
+        }
       }
     });
 
-    // ========================================================
-    // CARREGAMENTO DAS IMAGENS
-    // ========================================================
+    wrapper.onclick = () => {
+      if (card.dataset.hasPhoto1 === 'true' && card.dataset.hasPhoto2 === 'true') {
+        if (wrapper.scrollLeft < wrapper.clientWidth / 2) {
+          wrapper.scrollTo({ left: wrapper.clientWidth, behavior: 'smooth' });
+        } else {
+          wrapper.scrollTo({ left: 0, behavior: 'smooth' });
+        }
+      }
+    };
 
+    // CARREGAMENTO E DETECÇÃO VERTICAL/HORIZONTAL DA FOTO 1
     img1.onload = () => {
+      if (img1.dataset.deleted === 'true') return;
       img1.style.opacity = '1';
       img1.style.display = 'block';
-
       card.dataset.hasPhoto1 = 'true';
 
       if (img1.naturalHeight > img1.naturalWidth) {
@@ -811,47 +537,45 @@
     };
 
     img1.onerror = () => {
+      if (img1.dataset.deleted === 'true') {
+        card.dataset.hasPhoto1 = 'false';
+        card.updateVisibility();
+        return;
+      }
       if (img1.dataset.hasApi === 'true') {
         img1.dataset.hasApi = 'false';
         img1.dataset.extIndex = '0';
-
-        img1.src =
-          `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[0]}`;
-
+        img1.src = `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[0]}`;
         return;
       }
-
-      const nextIndex =
-        Number(img1.dataset.extIndex || 0) + 1;
-
-      if (nextIndex < CONFIG.IMAGE_EXTENSIONS.length) {
-        img1.dataset.extIndex = String(nextIndex);
-
-        img1.src =
-          `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[nextIndex]}`;
-
+      let extIdx = parseInt(img1.dataset.extIndex) + 1;
+      if (extIdx < CONFIG.IMAGE_EXTENSIONS.length) {
+        img1.dataset.extIndex = extIdx;
+        img1.src = `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[extIdx]}`;
       } else {
         card.dataset.hasPhoto1 = 'false';
         card.updateVisibility();
       }
     };
 
+    // CARREGAMENTO DA FOTO 2
     img2.onload = () => {
+      if (img2.dataset.deleted === 'true') return;
       img2.style.opacity = '1';
       card.dataset.hasPhoto2 = 'true';
       card.updateVisibility();
     };
 
     img2.onerror = () => {
-      const nextIndex =
-        Number(img2.dataset.extIndex || 0) + 1;
-
-      if (nextIndex < CONFIG.IMAGE_EXTENSIONS.length) {
-        img2.dataset.extIndex = String(nextIndex);
-
-        img2.src =
-          `${encodeURIComponent(item.codigo)}_2.${CONFIG.IMAGE_EXTENSIONS[nextIndex]}`;
-
+      if (img2.dataset.deleted === 'true') {
+        card.dataset.hasPhoto2 = 'false';
+        card.updateVisibility();
+        return;
+      }
+      let extIdx = parseInt(img2.dataset.extIndex) + 1;
+      if (extIdx < CONFIG.IMAGE_EXTENSIONS.length) {
+        img2.dataset.extIndex = extIdx;
+        img2.src = `${encodeURIComponent(item.codigo)}_2.${CONFIG.IMAGE_EXTENSIONS[extIdx]}`;
       } else {
         card.dataset.hasPhoto2 = 'false';
         card.updateVisibility();
@@ -859,259 +583,271 @@
     };
 
     card.updateVisibility();
-
     return card;
   }
 
-  // ==========================================================
-  // ENVIO DE FOTOS
-  // ==========================================================
-
-  function handleUpload(item, card, button, photoIndex) {
-
+  // UPLOAD DE FOTO (COM MODAL DE DICA)
+  function handleUpload(item, card, btn, photoIndex) {
     acaoDeCameraPendente = () => {
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = 'image/*';
+      inp.style.display = 'none';
+      document.body.appendChild(inp);
 
-      const input = document.createElement('input');
-
-      input.type = 'file';
-      input.accept = 'image/*';
-      input.style.display = 'none';
-
-      document.body.appendChild(input);
-
-      input.onchange = () => {
-
-        const file = input.files && input.files[0];
-
-        document.body.removeChild(input);
-
+      inp.onchange = () => {
+        const file = inp.files[0];
+        document.body.removeChild(inp);
         if (!file) return;
 
-        const pin = prompt(
-          '🔒 Digite a senha para AUTORIZAR o envio desta foto:'
-        );
-
-        if (pin === null) return;
-
-        if (pin.trim() !== CONFIG.PIN_CORRETO) {
-          alert('Senha incorreta! Envio cancelado.');
-          return;
-        }
-
-        const originalHTML = button.innerHTML;
-
-        button.disabled = true;
-        button.innerHTML = '⏳ Enviando...';
-
-        document.getElementById('cloud-upload-overlay')
-          .classList.add('active');
-
-        document.getElementById('cloud-upload-desc').textContent =
-          `Enviando foto ${photoIndex} do item ${item.codigo}...`;
+        const originalHTML = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = `⏳ <span>Enviando...</span>`;
+        document.getElementById('cloud-upload-title').textContent = 'Enviando Foto...';
+        document.getElementById('cloud-upload-overlay').classList.add('active');
+        document.getElementById('cloud-upload-desc').textContent = `Enviando foto ${photoIndex} de ${item.codigo}...`;
 
         const reader = new FileReader();
-
-        reader.onerror = () => {
-          document.getElementById('cloud-upload-overlay')
-            .classList.remove('active');
-
-          button.disabled = false;
-          button.innerHTML = originalHTML;
-
-          alert('Não foi possível ler a imagem selecionada.');
-        };
-
-        reader.onload = event => {
-
-          const image = new Image();
-
-          image.onerror = () => {
-            document.getElementById('cloud-upload-overlay')
-              .classList.remove('active');
-
-            button.disabled = false;
-            button.innerHTML = originalHTML;
-
-            alert('O arquivo selecionado não é uma imagem válida.');
-          };
-
-          image.onload = async () => {
-
-            let width = image.width;
-            let height = image.height;
-
-            if (width > height && width > CONFIG.MAX_IMAGE_DIMENSION) {
-              height = Math.round(
-                height * CONFIG.MAX_IMAGE_DIMENSION / width
-              );
-
-              width = CONFIG.MAX_IMAGE_DIMENSION;
-
-            } else if (
-              height >= width &&
-              height > CONFIG.MAX_IMAGE_DIMENSION
-            ) {
-              width = Math.round(
-                width * CONFIG.MAX_IMAGE_DIMENSION / height
-              );
-
-              height = CONFIG.MAX_IMAGE_DIMENSION;
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = async () => {
+            let w = img.width, h = img.height;
+            if (w > h && w > CONFIG.MAX_IMAGE_DIMENSION) {
+              h = Math.round((h * CONFIG.MAX_IMAGE_DIMENSION) / w);
+              w = CONFIG.MAX_IMAGE_DIMENSION;
+            } else if (h > CONFIG.MAX_IMAGE_DIMENSION) {
+              w = Math.round((w * CONFIG.MAX_IMAGE_DIMENSION) / h);
+              h = CONFIG.MAX_IMAGE_DIMENSION;
             }
-
-            const canvas = document.createElement('canvas');
-
-            canvas.width = width;
-            canvas.height = height;
-
-            const context = canvas.getContext('2d');
-
-            context.fillStyle = '#fff';
-            context.fillRect(0, 0, width, height);
-
-            context.drawImage(image, 0, 0, width, height);
-
-            const base64 = canvas.toDataURL(
-              'image/jpeg',
-              CONFIG.IMAGE_JPEG_QUALITY
-            );
+            const cvs = document.createElement('canvas');
+            cvs.width = w;
+            cvs.height = h;
+            const ctx = cvs.getContext('2d');
+            ctx.fillStyle = '#FFF';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const b64 = cvs.toDataURL('image/jpeg', CONFIG.IMAGE_JPEG_QUALITY);
 
             try {
-
-              const response = await fetch(CONFIG.API_URL, {
+              const res = await fetch(CONFIG.API_URL, {
                 method: 'POST',
-
                 body: JSON.stringify({
+                  action: 'upload_foto',
                   codigo: item.codigo,
-                  foto: base64,
+                  foto: b64,
                   indice: photoIndex
                 })
               });
-
-              const result = await response.json();
-
-              if (
-                response.ok &&
-                (
-                  result.status === 'sucesso' ||
-                  result.result === 'sucesso'
-                )
-              ) {
-
-                const targetImage =
-                  card.querySelector('.img-' + photoIndex);
-
-                targetImage.src = base64;
-                targetImage.dataset.extIndex = '0';
-
-                if (height > width) {
-                  card.classList.add('card-vertical');
-                } else {
-                  card.classList.remove('card-vertical');
-                }
+              const result = await res.json();
+              if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+                const targetImg = card.querySelector('.img-' + photoIndex);
+                targetImg.dataset.deleted = 'false';
+                targetImg.src = b64;
+                targetImg.dataset.extIndex = 0;
 
                 if (photoIndex === 1) {
-                  item.foto = base64;
+                  if (h > w) card.classList.add('card-vertical');
+                  else card.classList.remove('card-vertical');
+                  item.foto = b64;
                   card.dataset.hasPhoto1 = 'true';
-
                 } else {
-                  item.foto2 = base64;
+                  item.foto2 = b64;
                   card.dataset.hasPhoto2 = 'true';
                 }
 
-                card.updateVisibility();
-
-                showToast(`Foto ${photoIndex} salva com sucesso!`);
-
+                saveLocalCache();
+                if (card.updateVisibility) card.updateVisibility();
+                showToast(`✅ Foto ${photoIndex} salva com sucesso!`);
               } else {
-                alert(
-                  'Falha ao salvar a foto: ' + JSON.stringify(result)
-                );
+                alert('Falha ao salvar: ' + JSON.stringify(result));
               }
-
-            } catch (error) {
-              alert('Erro de conexão: ' + error.message);
-
-            } finally {
-
-              document.getElementById('cloud-upload-overlay')
-                .classList.remove('active');
-
-              button.disabled = false;
-              button.innerHTML = originalHTML;
+            } catch (err) {
+              alert('Erro de conexão: ' + err.message);
             }
+
+            document.getElementById('cloud-upload-overlay').classList.remove('active');
+            btn.disabled = false;
+            btn.innerHTML = originalHTML;
           };
-
-          image.src = event.target.result;
+          img.src = e.target.result;
         };
-
         reader.readAsDataURL(file);
       };
-
-      input.click();
+      inp.click();
     };
 
-    document.getElementById('cameraTipModal')
-      .classList.add('active');
+    document.getElementById('cameraTipModal').classList.add('active');
   }
 
-  // ==========================================================
-  // MODAL DE CÂMERA
-  // ==========================================================
+  // EXCLUSÃO DE FOTO (PERGUNTA FOTO 1 OU FOTO 2)
+  function abrirModalExcluirFoto(item, card) {
+    itemParaExcluir = item;
+    cardParaExcluir = card;
 
-  function initCameraModal() {
+    const h1 = card.dataset.hasPhoto1 === 'true';
+    const h2 = card.dataset.hasPhoto2 === 'true';
 
-    const cancelButton =
-      document.getElementById('btnCancelCamera');
+    const btn1 = document.getElementById('btnDeletePhoto1');
+    const btn2 = document.getElementById('btnDeletePhoto2');
 
-    const confirmButton =
-      document.getElementById('btnConfirmCamera');
+    btn1.disabled = !h1;
+    btn1.style.opacity = h1 ? '1' : '0.4';
+    btn1.textContent = h1 ? '🗑️ Excluir Foto 1' : 'Foto 1 (Sem imagem)';
 
-    const modal =
-      document.getElementById('cameraTipModal');
+    btn2.disabled = !h2;
+    btn2.style.opacity = h2 ? '1' : '0.4';
+    btn2.textContent = h2 ? '🗑️ Excluir Foto 2' : 'Foto 2 (Sem imagem)';
 
-    if (cancelButton) {
-      cancelButton.addEventListener('click', () => {
+    document.getElementById('deletePhotoDesc').innerHTML = `Item <b>${escapeHtml(item.codigo)}</b>:<br>Deseja excluir a Foto 1 ou a Foto 2?`;
+    document.getElementById('deletePhotoModal').classList.add('active');
+  }
 
-        modal.classList.remove('active');
+  async function executarExclusaoFoto(photoIndex) {
+    const item = itemParaExcluir;
+    const card = cardParaExcluir;
+    if (!item || !card) return;
 
-        acaoDeCameraPendente = null;
+    document.getElementById('deletePhotoModal').classList.remove('active');
+    document.getElementById('cloud-upload-title').textContent = 'Excluindo Foto...';
+    document.getElementById('cloud-upload-desc').textContent = `Removendo foto ${photoIndex} de ${item.codigo}...`;
+    document.getElementById('cloud-upload-overlay').classList.add('active');
+
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'excluir_foto',
+          codigo: item.codigo,
+          foto: '',
+          indice: photoIndex,
+          excluir: true
+        })
       });
-    }
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        const targetImg = card.querySelector('.img-' + photoIndex);
+        targetImg.dataset.deleted = 'true';
+        targetImg.removeAttribute('src');
+        targetImg.style.opacity = '0';
 
-    if (confirmButton) {
-      confirmButton.addEventListener('click', () => {
-
-        modal.classList.remove('active');
-
-        if (acaoDeCameraPendente) {
-          acaoDeCameraPendente();
+        if (photoIndex === 1) {
+          item.foto = '';
+          card.dataset.hasPhoto1 = 'false';
+          card.classList.remove('card-vertical');
+        } else {
+          item.foto2 = '';
+          card.dataset.hasPhoto2 = 'false';
         }
 
-        acaoDeCameraPendente = null;
-      });
+        saveLocalCache();
+        if (card.updateVisibility) card.updateVisibility();
+        showToast(`🗑️ Foto ${photoIndex} excluída com sucesso!`);
+      } else {
+        alert('Falha ao excluir foto: ' + JSON.stringify(result));
+      }
+    } catch (err) {
+      alert('Erro de conexão ao excluir: ' + err.message);
+    } finally {
+      document.getElementById('cloud-upload-overlay').classList.remove('active');
+      itemParaExcluir = null;
+      cardParaExcluir = null;
     }
   }
 
-  // ==========================================================
-  // INICIALIZAÇÃO
-  // ==========================================================
+  // EDIÇÃO DE LOCALIZAÇÃO (BOTÃO DE LÁPIS)
+  function abrirModalEditarLocal(item, card) {
+    itemParaEditarLocal = item;
+    cardParaEditarLocal = card;
 
-  function init() {
+    document.getElementById('editLocationItemInfo').textContent = `${item.codigo} - ${item.descricao}`;
+    const input = document.getElementById('editLocationInput');
+    input.value = item.localizacao === '-' ? '' : item.localizacao;
+
+    document.getElementById('editLocationModal').classList.add('active');
+    setTimeout(() => input.focus(), 100);
+  }
+
+  async function salvarNovaLocalizacao(novaLocalizacao) {
+    const item = itemParaEditarLocal;
+    const card = cardParaEditarLocal;
+    if (!item || !card) return;
+
+    const locFormatada = novaLocalizacao.trim().toUpperCase() || '-';
+
+    document.getElementById('editLocationModal').classList.remove('active');
+    document.getElementById('cloud-upload-title').textContent = 'Atualizando Localização...';
+    document.getElementById('cloud-upload-desc').textContent = `Salvando endereço ${locFormatada} para ${item.codigo}...`;
+    document.getElementById('cloud-upload-overlay').classList.add('active');
+
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'alterar_localizacao',
+          codigo: item.codigo,
+          localizacao: locFormatada
+        })
+      });
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        item.localizacao = locFormatada;
+        item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
+
+        const localSpan = card.querySelector('.local-text');
+        if (localSpan) localSpan.textContent = locFormatada;
+
+        saveLocalCache();
+        showToast(`📍 Localização alterada para ${locFormatada}!`);
+      } else {
+        alert('Falha ao atualizar localização: ' + JSON.stringify(result));
+      }
+    } catch (err) {
+      alert('Erro de conexão: ' + err.message);
+    } finally {
+      document.getElementById('cloud-upload-overlay').classList.remove('active');
+      itemParaEditarLocal = null;
+      cardParaEditarLocal = null;
+    }
+  }
+
+  // INICIALIZAÇÃO DE EVENTOS DOS MODAIS
+  document.addEventListener('DOMContentLoaded', () => {
+    // Modal Dica Câmera
+    const btnCancelCam = document.getElementById('btnCancelCamera');
+    const btnConfirmCam = document.getElementById('btnConfirmCamera');
+    if (btnCancelCam) btnCancelCam.addEventListener('click', () => {
+      document.getElementById('cameraTipModal').classList.remove('active');
+      acaoDeCameraPendente = null;
+    });
+    if (btnConfirmCam) btnConfirmCam.addEventListener('click', () => {
+      document.getElementById('cameraTipModal').classList.remove('active');
+      if (acaoDeCameraPendente) acaoDeCameraPendente();
+      acaoDeCameraPendente = null;
+    });
+
+    // Modal Excluir Foto
+    document.getElementById('btnDeletePhoto1').addEventListener('click', () => executarExclusaoFoto(1));
+    document.getElementById('btnDeletePhoto2').addEventListener('click', () => executarExclusaoFoto(2));
+    document.getElementById('btnCancelDelete').addEventListener('click', () => {
+      document.getElementById('deletePhotoModal').classList.remove('active');
+      itemParaExcluir = null;
+      cardParaExcluir = null;
+    });
+
+    // Modal Editar Localização
+    document.getElementById('btnCancelLocation').addEventListener('click', () => {
+      document.getElementById('editLocationModal').classList.remove('active');
+      itemParaEditarLocal = null;
+      cardParaEditarLocal = null;
+    });
+    document.getElementById('editLocationForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('editLocationInput').value;
+      salvarNovaLocalizacao(val);
+    });
+
+    initAuth();
     initTheme();
-    initCameraModal();
     fetchCatalogFromApi();
-  }
-
-  if (document.readyState === 'loading') {
-
-    document.addEventListener(
-      'DOMContentLoaded',
-      init,
-      { once: true }
-    );
-
-  } else {
-    init();
-  }
-
+  });
 })();
