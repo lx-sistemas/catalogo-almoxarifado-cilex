@@ -1,0 +1,26 @@
+{
+  "name": "Catálogo de Estoque - Almoxarifado Cilex",
+  "short_name": "Catálogo Cilex",
+  "description": "Consulta rápida de itens, códigos, fotos e localizações do Almoxarifado Cilex.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#081c3a",
+  "theme_color": "#2563eb",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
