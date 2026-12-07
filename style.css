@@ -94,6 +94,54 @@ body { min-height: 100vh; display: flex; flex-direction: column; transition: bac
 .brand-title { font-size: 1.15rem; font-weight: 800; color: var(--text-primary); line-height: 1.1; }
 .brand-subtitle { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); }
 
+/* BOTÃO VERDE INSTALAR APLICATIVO (2 LINHAS + ÍCONE) */
+.install-app-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-md);
+  padding: 6px 12px;
+  height: 44px;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(22, 163, 74, 0.35);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+.install-app-btn:hover {
+  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+  transform: translateY(-2px);
+  box-shadow: 0 5px 14px rgba(22, 163, 74, 0.45);
+}
+.install-app-btn:active {
+  transform: translateY(0);
+}
+.install-app-btn svg {
+  flex-shrink: 0;
+  color: #ffffff;
+}
+.install-btn-texts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  line-height: 1.12;
+  text-align: left;
+}
+.install-btn-texts span:first-child {
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
+.install-btn-texts span:last-child {
+  font-size: 0.74rem;
+  font-weight: 700;
+  opacity: 0.96;
+}
+
 .search-wrapper { flex: 1; margin: 0; position: relative; }
 .search-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--text-muted); }
 .search-input {
@@ -224,7 +272,7 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
 .product-card.card-vertical {
   flex-direction: row; 
   align-items: stretch;
-  min-height: 300px; /* Altura maior para comportar os 3 botões empilhados com folga */
+  min-height: 300px;
 }
 .product-card.card-vertical .card-media-wrapper {
   width: 42%; 
@@ -253,7 +301,7 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
 .product-card.card-vertical .card-actions-container {
   display: flex;
   flex-direction: column;
-  flex-wrap: nowrap; /* Impede que o botão Excluir seja jogado para o lado */
+  flex-wrap: nowrap;
   gap: 6px;
   width: 100%;
   margin-top: auto;
@@ -331,7 +379,6 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
   padding: 0 10px;
 }
 
-/* No card horizontal, Alterar/Adicionar ficam lado a lado e Excluir ocupa 100% embaixo */
 .card-actions-container .btn-p1,
 .card-actions-container .btn-p2 {
   flex: 1 1 45%;
@@ -438,13 +485,25 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
   .header-container { padding: 10px 12px; }
   .header-top {
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto 1fr auto;
     grid-template-rows: auto auto auto;
     gap: 10px 8px;
   }
-  .brand-icon-wrapper { grid-column: 1; grid-row: 1; height: 42px; }
-  .brand-logo { height: 42px; }
-  .header-brand-texts { grid-column: 2; grid-row: 1; padding-left: 6px; }
+  .brand-icon-wrapper { grid-column: 1; grid-row: 1; height: 40px; }
+  .brand-logo { height: 40px; }
+  .header-brand-texts { grid-column: 2; grid-row: 1; padding-left: 2px; min-width: 0; }
+  .brand-title { font-size: 0.98rem; }
+  .brand-subtitle { font-size: 0.64rem; }
+  .install-app-btn {
+    grid-column: 3;
+    grid-row: 1;
+    height: 40px;
+    padding: 5px 9px;
+    gap: 6px;
+  }
+  .install-btn-texts span:first-child { font-size: 0.72rem; }
+  .install-btn-texts span:last-child { font-size: 0.68rem; }
+
   .header-actions {
     grid-column: 1 / -1;
     grid-row: 2;

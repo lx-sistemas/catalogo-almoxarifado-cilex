@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
   <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Catálogo de Estoque - Almoxarifado Cilex</title>
+    <meta name="description" content="Sistema corporativo de consulta de catálogo de estoque com busca inteligente, filtros por família e gestão visual." />
+    <link rel="stylesheet" href="style.css" />
     <link rel="manifest" href="manifest.json" />
     <meta name="theme-color" content="#2563eb" />
     <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png" />
@@ -8,11 +13,6 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Catálogo Cilex" />
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Catálogo de Estoque - Almoxarifado Cilex</title>
-    <meta name="description" content="Sistema corporativo de consulta de catálogo de estoque com busca inteligente, filtros por família e gestão visual." />
-    <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <!-- HEADER -->
@@ -29,6 +29,19 @@
             <div class="brand-title">Catálogo de Estoque</div>
             <div class="brand-subtitle">Almoxarifado Cilex</div>
           </div>
+
+          <!-- Botão Instalar Aplicativo -->
+          <button type="button" id="btn-install-app" class="install-app-btn" title="Instalar aplicativo na tela inicial">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span class="install-btn-texts">
+              <span>Instalar</span>
+              <span>Aplicativo</span>
+            </span>
+          </button>
 
           <!-- Busca -->
           <div class="search-wrapper">
@@ -166,6 +179,26 @@
             <button type="button" id="btnCancelLocation" class="btn-modal-cancel">Cancelar</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- MODAL 5: INSTRUÇÕES DE INSTALAÇÃO MANUAL -->
+    <div id="installHelpModal" class="cloud-upload-overlay">
+      <div class="cloud-upload-card" style="padding: 24px; text-align: left;">
+        <div style="font-size: 2.5rem; text-align: center; margin-bottom: 8px;">📲</div>
+        <h3 class="cloud-upload-title" style="text-align: center;">Instalar Aplicativo</h3>
+        <p style="color: var(--text-secondary); font-size: 0.86rem; text-align: center; margin-bottom: 14px;">
+          Siga o passo rápido abaixo no seu navegador para colocar o ícone na tela inicial:
+        </p>
+        <div style="background: var(--bg-input); padding: 12px; border-radius: 8px; font-size: 0.84rem; color: var(--text-primary); margin-bottom: 10px; border: 1px solid var(--border-color);">
+          <b>🤖 Android (Chrome):</b><br>
+          Toque nos <b>3 pontinhos (⋮)</b> no canto superior direito e selecione <b>Adicionar à tela inicial</b> &gt; <b>Instalar</b>.
+        </div>
+        <div style="background: var(--bg-input); padding: 12px; border-radius: 8px; font-size: 0.84rem; color: var(--text-primary); margin-bottom: 16px; border: 1px solid var(--border-color);">
+          <b>🍎 iPhone (Safari):</b><br>
+          Toque no ícone <b>Compartilhar</b> na barra inferior e escolha <b>Adicionar à Tela de Início</b>.
+        </div>
+        <button type="button" id="btnCloseInstallHelp" class="whatsapp-action-btn" style="width: 100%;">Entendi</button>
       </div>
     </div>
 

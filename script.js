@@ -32,6 +32,7 @@
   let cardParaExcluir = null;
   let itemParaEditarLocal = null;
   let cardParaEditarLocal = null;
+  let deferredInstallPrompt = null;
 
   const DOM = {
     html: document.documentElement,
@@ -39,6 +40,7 @@
     searchClearBtn: document.getElementById('search-clear-btn'),
     btnSyncApi: document.getElementById('btn-sync-api'),
     btnAuthToggle: document.getElementById('btn-auth-toggle'),
+    btnInstallApp: document.getElementById('btn-install-app'),
     themeToggleBtn: document.getElementById('theme-toggle-btn'),
     themeIcon: document.getElementById('theme-icon'),
     itemsCounter: document.getElementById('items-counter'),
@@ -82,6 +84,44 @@
     } catch (e) {
       console.warn('Não foi possível atualizar o cache local:', e);
     }
+  }
+
+  // INSTALAÇÃO PWA (BOTÃO VERDE NO TOPO)
+  function initPwaInstall() {
+    const btnInstall = DOM.btnInstallApp;
+    if (!btnInstall) return;
+
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (isStandalone) {
+      btnInstall.style.display = 'none';
+      return;
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      btnInstall.style.display = 'inline-flex';
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      btnInstall.style.display = 'none';
+      showToast('✅ Aplicativo instalado na tela inicial!');
+    });
+
+    btnInstall.addEventListener('click', async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        if (outcome === 'accepted') {
+          deferredInstallPrompt = null;
+          btnInstall.style.display = 'none';
+          showToast('📲 Instalando Catálogo Cilex...');
+        }
+      } else {
+        document.getElementById('installHelpModal').classList.add('active');
+      }
+    });
   }
 
   // CONTROLE DE LOGIN / LOGOUT
@@ -421,7 +461,6 @@
       const h1 = card.dataset.hasPhoto1 === 'true';
       const h2 = card.dataset.hasPhoto2 === 'true';
 
-      // Gerencia exibição das imagens
       if (h1 && h2) {
         dots.style.display = 'flex';
         container1.style.display = 'flex';
@@ -451,14 +490,12 @@
         ph1.innerHTML = `<div style="display:flex; flex-direction:column; align-items:center; gap:8px; color:var(--text-muted);"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg><span style="font-size: 0.8rem; font-weight: 600;">Sem foto</span></div>`;
       }
 
-      // SE NÃO ESTIVER LOGADO: Esconde todos os botões de edição
       if (!state.isAuthenticated) {
         containerBtn.style.display = 'none';
         containerBtn.innerHTML = '';
         return;
       }
 
-      // SE ESTIVER LOGADO: Mostra botões profissionais (Azul para Alterar, Verde para Adicionar, Vermelho para Excluir)
       containerBtn.style.display = 'flex';
 
       if (!h1 && !h2) {
@@ -812,7 +849,6 @@
 
   // INICIALIZAÇÃO DE EVENTOS DOS MODAIS
   document.addEventListener('DOMContentLoaded', () => {
-    // Modal Dica Câmera
     const btnCancelCam = document.getElementById('btnCancelCamera');
     const btnConfirmCam = document.getElementById('btnConfirmCamera');
     if (btnCancelCam) btnCancelCam.addEventListener('click', () => {
@@ -825,7 +861,6 @@
       acaoDeCameraPendente = null;
     });
 
-    // Modal Excluir Foto
     document.getElementById('btnDeletePhoto1').addEventListener('click', () => executarExclusaoFoto(1));
     document.getElementById('btnDeletePhoto2').addEventListener('click', () => executarExclusaoFoto(2));
     document.getElementById('btnCancelDelete').addEventListener('click', () => {
@@ -834,7 +869,6 @@
       cardParaExcluir = null;
     });
 
-    // Modal Editar Localização
     document.getElementById('btnCancelLocation').addEventListener('click', () => {
       document.getElementById('editLocationModal').classList.remove('active');
       itemParaEditarLocal = null;
@@ -846,6 +880,12 @@
       salvarNovaLocalizacao(val);
     });
 
+    const btnCloseInstall = document.getElementById('btnCloseInstallHelp');
+    if (btnCloseInstall) btnCloseInstall.addEventListener('click', () => {
+      document.getElementById('installHelpModal').classList.remove('active');
+    });
+
+    initPwaInstall();
     initAuth();
     initTheme();
     fetchCatalogFromApi();
