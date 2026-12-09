@@ -7,9 +7,10 @@
     AUTH_PASS: '2026',
     AUTH_STORAGE_KEY: 'catalogo_almox_logged_in_v1',
     BATCH_SIZE: 50,
-    MAX_IMAGE_DIMENSION: 1600,
-    IMAGE_JPEG_QUALITY: 0.9,
-    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v28', 
+    // Compressão otimizada: mantém nitidez total e reduz o arquivo em ~70% para upload muito mais rápido
+    MAX_IMAGE_DIMENSION: 1080,
+    IMAGE_JPEG_QUALITY: 0.78,
+    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v29',
     THEME_STORAGE_KEY: 'catalogo_estoque_theme',
     IMAGE_EXTENSIONS: ['jpg', 'png', 'jpeg', 'webp', 'jfif', 'avif', 'gif'],
     SCROLL_STEP: 260
@@ -20,6 +21,7 @@
     filteredItems: [],
     displayedCount: 0,
     families: [],
+    units: [],
     selectedFamily: 'TODOS',
     searchQuery: '',
     currentTheme: 'light',
@@ -33,6 +35,7 @@
   let itemParaEditarLocal = null;
   let cardParaEditarLocal = null;
   let deferredInstallPrompt = null;
+  let novaFotoBase64 = '';
 
   const DOM = {
     html: document.documentElement,
@@ -41,6 +44,7 @@
     btnSyncApi: document.getElementById('btn-sync-api'),
     btnAuthToggle: document.getElementById('btn-auth-toggle'),
     btnInstallApp: document.getElementById('btn-install-app'),
+    btnFabAddItem: document.getElementById('btn-fab-add-item'),
     themeToggleBtn: document.getElementById('theme-toggle-btn'),
     themeIcon: document.getElementById('theme-icon'),
     itemsCounter: document.getElementById('items-counter'),
@@ -58,7 +62,7 @@
     return str ? String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() : '';
   }
 
-  function showToast(msg, dur = 3500) {
+  function showToast(msg, dur = 3200) {
     DOM.toast.textContent = msg;
     DOM.toast.classList.add('show');
     clearTimeout(DOM.toast._t);
@@ -77,13 +81,48 @@
         descricao: i.descricao,
         unidade: i.unidade,
         localizacao: i.localizacao,
-        foto: i.foto,
-        foto2: i.foto2
+        // Não grava Base64 gigante no localStorage para manter a gravação instantânea
+        foto: (i.foto && i.foto.startsWith('data:')) ? '' : i.foto,
+        foto2: (i.foto2 && i.foto2.startsWith('data:')) ? '' : i.foto2
       }));
       localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(rawToSave));
     } catch (e) {
       console.warn('Não foi possível atualizar o cache local:', e);
     }
+  }
+
+  // COMPRESSÃO RÁPIDA DE IMAGEM EM JPEG OTIMIZADO
+  function compressImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Falha ao ler arquivo de imagem.'));
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Imagem inválida ou corrompida.'));
+        img.onload = () => {
+          let w = img.width;
+          let h = img.height;
+          if (w > h && w > CONFIG.MAX_IMAGE_DIMENSION) {
+            h = Math.round((h * CONFIG.MAX_IMAGE_DIMENSION) / w);
+            w = CONFIG.MAX_IMAGE_DIMENSION;
+          } else if (h > CONFIG.MAX_IMAGE_DIMENSION) {
+            w = Math.round((w * CONFIG.MAX_IMAGE_DIMENSION) / h);
+            h = CONFIG.MAX_IMAGE_DIMENSION;
+          }
+          const cvs = document.createElement('canvas');
+          cvs.width = w;
+          cvs.height = h;
+          const ctx = cvs.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const b64 = cvs.toDataURL('image/jpeg', CONFIG.IMAGE_JPEG_QUALITY);
+          resolve({ b64, width: w, height: h });
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
   }
 
   // INSTALAÇÃO PWA (BOTÃO VERDE NO TOPO)
@@ -124,17 +163,21 @@
     });
   }
 
-  // CONTROLE DE LOGIN / LOGOUT
+  // CONTROLE DE LOGIN / LOGOUT E VISIBILIDADE DO BOTÃO FLUTUANTE
   function updateAuthButtonUI() {
-    if (!DOM.btnAuthToggle) return;
-    if (state.isAuthenticated) {
-      DOM.btnAuthToggle.innerHTML = '🔓 Sair (almox)';
-      DOM.btnAuthToggle.classList.add('logged-in');
-      DOM.btnAuthToggle.title = 'Clique para sair do modo de edição';
-    } else {
-      DOM.btnAuthToggle.innerHTML = '🔒 Entrar';
-      DOM.btnAuthToggle.classList.remove('logged-in');
-      DOM.btnAuthToggle.title = 'Fazer login para editar fotos e localizações';
+    if (DOM.btnAuthToggle) {
+      if (state.isAuthenticated) {
+        DOM.btnAuthToggle.innerHTML = '🔓 Sair (almox)';
+        DOM.btnAuthToggle.classList.add('logged-in');
+        DOM.btnAuthToggle.title = 'Clique para sair do modo de edição';
+      } else {
+        DOM.btnAuthToggle.innerHTML = '🔒 Entrar';
+        DOM.btnAuthToggle.classList.remove('logged-in');
+        DOM.btnAuthToggle.title = 'Fazer login para cadastrar itens, editar fotos e localizações';
+      }
+    }
+    if (DOM.btnFabAddItem) {
+      DOM.btnFabAddItem.style.display = state.isAuthenticated ? 'inline-flex' : 'none';
     }
   }
 
@@ -180,6 +223,14 @@
       }
     });
   }
+
+  // ATALHO DE TECLADO "/" PARA BUSCA
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA' && document.activeElement.tagName !== 'SELECT') {
+      e.preventDefault();
+      DOM.searchInput.focus();
+    }
+  });
 
   // SCROLL DO HEADER
   let lastScrollY = window.scrollY;
@@ -251,10 +302,11 @@
     if (!hasCache || forceRefresh) showLoading(true);
 
     try {
-      const res = await fetch(`${CONFIG.API_URL}?t=${new Date().getTime()}`, { cache: 'no-store' });
+      const nocacheParam = forceRefresh ? '&nocache=1' : '';
+      const res = await fetch(`${CONFIG.API_URL}?t=${Date.now()}${nocacheParam}`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (data && data.length) {
+        if (Array.isArray(data) && data.length) {
           localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(data));
           processRawItems(data);
         }
@@ -267,7 +319,7 @@
   }
 
   DOM.btnSyncApi.onclick = () => {
-    showToast('Atualizando dados do catálogo...');
+    showToast('🔄 Atualizando dados do catálogo...');
     localStorage.removeItem(CONFIG.STORAGE_CACHE_KEY);
     fetchCatalogFromApi(true);
   };
@@ -285,15 +337,20 @@
       searchIndex: normalizeString(`${i.codigo} ${i.descricao} ${i.familia} ${i.localizacao}`)
     })).filter(i => i.codigo || i.descricao);
 
-    extractFamilies();
+    extractFamiliesAndUnits();
     renderCategories();
     applyFilters();
   }
 
-  function extractFamilies() {
-    const s = new Set();
-    state.allItems.forEach(i => { if (i.familia) s.add(i.familia); });
-    state.families = Array.from(s).sort();
+  function extractFamiliesAndUnits() {
+    const famSet = new Set();
+    const unSet = new Set();
+    state.allItems.forEach(i => {
+      if (i.familia) famSet.add(i.familia);
+      if (i.unidade) unSet.add(i.unidade);
+    });
+    state.families = Array.from(famSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    state.units = Array.from(unSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }
 
   function updateCarouselArrows() {
@@ -401,19 +458,16 @@
 
     card.innerHTML = `
       <div class="card-media-wrapper" title="Deslize para os lados para alternar fotos">
-        <!-- Container Foto 1 -->
         <div class="card-image-container container-1">
           <div class="image-placeholder ph-1"><div class="spinner-small"></div></div>
           <img class="card-image img-1" src="${imgSrc1}" alt="${escapeHtml(item.descricao)}" style="opacity: 0;" data-ext-index="0" data-has-api="${hasPhotoData}">
         </div>
         
-        <!-- Container Foto 2 -->
         <div class="card-image-container container-2" style="display: none;">
           <div class="image-placeholder ph-2" style="display:none;"><div class="spinner-small"></div></div>
           <img class="card-image img-2" src="${imgSrc2}" alt="${escapeHtml(item.descricao)} (Detalhe)" style="display: none; opacity: 0;" data-ext-index="0" data-has-api="${Boolean(item.foto2)}">
         </div>
         
-        <!-- Bolinhas indicadoras -->
         <div class="photo-dots" style="display:none; position:absolute; bottom:8px; left:50%; transform:translateX(-50%); gap:6px; z-index:10;">
           <div class="dot dot-1" style="width:8px; height:8px; border-radius:50%; background:#ffffff; box-shadow:0 0 4px rgba(0,0,0,0.6);"></div>
           <div class="dot dot-2" style="width:8px; height:8px; border-radius:50%; background:rgba(255,255,255,0.4); box-shadow:0 0 4px rgba(0,0,0,0.6);"></div>
@@ -532,7 +586,6 @@
       if (bDel) bDel.onclick = (e) => { e.stopPropagation(); abrirModalExcluirFoto(item, card); };
     };
 
-    // SWIPE LATERAL NAS FOTOS
     wrapper.addEventListener('scroll', () => {
       if (card.dataset.hasPhoto1 === 'true' && card.dataset.hasPhoto2 === 'true') {
         const scrollLeft = wrapper.scrollLeft;
@@ -557,7 +610,6 @@
       }
     };
 
-    // CARREGAMENTO E DETECÇÃO VERTICAL/HORIZONTAL DA FOTO 1
     img1.onload = () => {
       if (img1.dataset.deleted === 'true') return;
       img1.style.opacity = '1';
@@ -569,7 +621,6 @@
       } else {
         card.classList.remove('card-vertical');
       }
-
       card.updateVisibility();
     };
 
@@ -595,7 +646,6 @@
       }
     };
 
-    // CARREGAMENTO DA FOTO 2
     img2.onload = () => {
       if (img2.dataset.deleted === 'true') return;
       img2.style.opacity = '1';
@@ -623,7 +673,9 @@
     return card;
   }
 
-  // UPLOAD DE FOTO (COM MODAL DE DICA)
+  // =========================================================================
+  // UPLOAD RÁPIDO DE FOTO (ATUALIZAÇÃO INSTANTÂNEA NA TELA + ENVIO EM 2º PLANO)
+  // =========================================================================
   function handleUpload(item, card, btn, photoIndex) {
     acaoDeCameraPendente = () => {
       const inp = document.createElement('input');
@@ -632,83 +684,91 @@
       inp.style.display = 'none';
       document.body.appendChild(inp);
 
-      inp.onchange = () => {
+      inp.onchange = async () => {
         const file = inp.files[0];
         document.body.removeChild(inp);
         if (!file) return;
 
-        const originalHTML = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = `⏳ <span>Enviando...</span>`;
-        document.getElementById('cloud-upload-title').textContent = 'Enviando Foto...';
-        document.getElementById('cloud-upload-overlay').classList.add('active');
-        document.getElementById('cloud-upload-desc').textContent = `Enviando foto ${photoIndex} de ${item.codigo}...`;
+        // Salva estado anterior caso precise reverter se cair a internet
+        const prevFoto = photoIndex === 1 ? item.foto : item.foto2;
+        const prevHas = photoIndex === 1 ? card.dataset.hasPhoto1 : card.dataset.hasPhoto2;
+        const prevVertical = card.classList.contains('card-vertical');
 
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          const img = new Image();
-          img.onload = async () => {
-            let w = img.width, h = img.height;
-            if (w > h && w > CONFIG.MAX_IMAGE_DIMENSION) {
-              h = Math.round((h * CONFIG.MAX_IMAGE_DIMENSION) / w);
-              w = CONFIG.MAX_IMAGE_DIMENSION;
-            } else if (h > CONFIG.MAX_IMAGE_DIMENSION) {
-              w = Math.round((w * CONFIG.MAX_IMAGE_DIMENSION) / h);
-              h = CONFIG.MAX_IMAGE_DIMENSION;
+        try {
+          showToast(`⏳ Otimizando foto ${photoIndex}...`, 2500);
+          const { b64, width, height } = await compressImageFile(file);
+
+          // 1. ATUALIZA A TELA IMEDIATAMENTE (SEM TRAVAR O APP)
+          const targetImg = card.querySelector('.img-' + photoIndex);
+          targetImg.dataset.deleted = 'false';
+          targetImg.src = b64;
+          targetImg.style.opacity = '1';
+          targetImg.style.display = 'block';
+          targetImg.dataset.extIndex = 0;
+
+          if (photoIndex === 1) {
+            if (height > width) card.classList.add('card-vertical');
+            else card.classList.remove('card-vertical');
+            item.foto = b64;
+            card.dataset.hasPhoto1 = 'true';
+          } else {
+            item.foto2 = b64;
+            card.dataset.hasPhoto2 = 'true';
+          }
+
+          if (card.updateVisibility) card.updateVisibility();
+
+          // Marca os botões do card como sincronizando sem travar o resto da página
+          const actionBtns = card.querySelectorAll('.card-actions-container button');
+          actionBtns.forEach(b => { b.disabled = true; });
+          const activeBtn = card.querySelector(photoIndex === 1 ? '.btn-p1' : '.btn-p2');
+          if (activeBtn) activeBtn.innerHTML = '⏳ Salvando...';
+
+          showToast(`☁️ Enviando foto ${photoIndex} em segundo plano...`, 3500);
+
+          // 2. ENVIA PARA O GOOGLE DRIVE EM SEGUNDO PLANO
+          const res = await fetch(CONFIG.API_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'upload_foto',
+              codigo: item.codigo,
+              foto: b64,
+              indice: photoIndex
+            })
+          });
+          const result = await res.json();
+
+          if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+            if (result.fotoUrl) {
+              if (photoIndex === 1) item.foto = result.fotoUrl;
+              else item.foto2 = result.fotoUrl;
             }
-            const cvs = document.createElement('canvas');
-            cvs.width = w;
-            cvs.height = h;
-            const ctx = cvs.getContext('2d');
-            ctx.fillStyle = '#FFF';
-            ctx.fillRect(0, 0, w, h);
-            ctx.drawImage(img, 0, 0, w, h);
-            const b64 = cvs.toDataURL('image/jpeg', CONFIG.IMAGE_JPEG_QUALITY);
-
-            try {
-              const res = await fetch(CONFIG.API_URL, {
-                method: 'POST',
-                body: JSON.stringify({
-                  action: 'upload_foto',
-                  codigo: item.codigo,
-                  foto: b64,
-                  indice: photoIndex
-                })
-              });
-              const result = await res.json();
-              if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
-                const targetImg = card.querySelector('.img-' + photoIndex);
-                targetImg.dataset.deleted = 'false';
-                targetImg.src = b64;
-                targetImg.dataset.extIndex = 0;
-
-                if (photoIndex === 1) {
-                  if (h > w) card.classList.add('card-vertical');
-                  else card.classList.remove('card-vertical');
-                  item.foto = b64;
-                  card.dataset.hasPhoto1 = 'true';
-                } else {
-                  item.foto2 = b64;
-                  card.dataset.hasPhoto2 = 'true';
-                }
-
-                saveLocalCache();
-                if (card.updateVisibility) card.updateVisibility();
-                showToast(`✅ Foto ${photoIndex} salva com sucesso!`);
-              } else {
-                alert('Falha ao salvar: ' + JSON.stringify(result));
-              }
-            } catch (err) {
-              alert('Erro de conexão: ' + err.message);
-            }
-
-            document.getElementById('cloud-upload-overlay').classList.remove('active');
-            btn.disabled = false;
-            btn.innerHTML = originalHTML;
-          };
-          img.src = e.target.result;
-        };
-        reader.readAsDataURL(file);
+            saveLocalCache();
+            showToast(`✅ Foto ${photoIndex} de ${item.codigo} salva!`);
+          } else {
+            throw new Error(result.detalhe || JSON.stringify(result));
+          }
+        } catch (err) {
+          // Reverte se houver falha
+          if (photoIndex === 1) {
+            item.foto = prevFoto;
+            card.dataset.hasPhoto1 = prevHas;
+            card.classList.toggle('card-vertical', prevVertical);
+          } else {
+            item.foto2 = prevFoto;
+            card.dataset.hasPhoto2 = prevHas;
+          }
+          const targetImg = card.querySelector('.img-' + photoIndex);
+          if (prevFoto) {
+            targetImg.src = prevFoto;
+          } else {
+            targetImg.dataset.deleted = 'true';
+            targetImg.removeAttribute('src');
+          }
+          alert('Falha ao salvar foto: ' + err.message);
+        } finally {
+          if (card.updateVisibility) card.updateVisibility();
+        }
       };
       inp.click();
     };
@@ -716,7 +776,9 @@
     document.getElementById('cameraTipModal').classList.add('active');
   }
 
-  // EXCLUSÃO DE FOTO (PERGUNTA FOTO 1 OU FOTO 2)
+  // =========================================================================
+  // EXCLUSÃO RÁPIDA DE FOTO (OTIMISTA + DRIVE INDEXADO)
+  // =========================================================================
   function abrirModalExcluirFoto(item, card) {
     itemParaExcluir = item;
     cardParaExcluir = card;
@@ -744,10 +806,31 @@
     const card = cardParaExcluir;
     if (!item || !card) return;
 
+    itemParaExcluir = null;
+    cardParaExcluir = null;
     document.getElementById('deletePhotoModal').classList.remove('active');
-    document.getElementById('cloud-upload-title').textContent = 'Excluindo Foto...';
-    document.getElementById('cloud-upload-desc').textContent = `Removendo foto ${photoIndex} de ${item.codigo}...`;
-    document.getElementById('cloud-upload-overlay').classList.add('active');
+
+    const prevFoto = photoIndex === 1 ? item.foto : item.foto2;
+    const prevHas = photoIndex === 1 ? card.dataset.hasPhoto1 : card.dataset.hasPhoto2;
+    const prevVertical = card.classList.contains('card-vertical');
+
+    // Remove imediatamente da tela
+    const targetImg = card.querySelector('.img-' + photoIndex);
+    targetImg.dataset.deleted = 'true';
+    targetImg.removeAttribute('src');
+    targetImg.style.opacity = '0';
+
+    if (photoIndex === 1) {
+      item.foto = '';
+      card.dataset.hasPhoto1 = 'false';
+      card.classList.remove('card-vertical');
+    } else {
+      item.foto2 = '';
+      card.dataset.hasPhoto2 = 'false';
+    }
+    saveLocalCache();
+    if (card.updateVisibility) card.updateVisibility();
+    showToast(`🗑️ Excluindo foto ${photoIndex}...`, 2500);
 
     try {
       const res = await fetch(CONFIG.API_URL, {
@@ -762,36 +845,34 @@
       });
       const result = await res.json();
       if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
-        const targetImg = card.querySelector('.img-' + photoIndex);
-        targetImg.dataset.deleted = 'true';
-        targetImg.removeAttribute('src');
-        targetImg.style.opacity = '0';
-
-        if (photoIndex === 1) {
-          item.foto = '';
-          card.dataset.hasPhoto1 = 'false';
-          card.classList.remove('card-vertical');
-        } else {
-          item.foto2 = '';
-          card.dataset.hasPhoto2 = 'false';
-        }
-
-        saveLocalCache();
-        if (card.updateVisibility) card.updateVisibility();
-        showToast(`🗑️ Foto ${photoIndex} excluída com sucesso!`);
+        showToast(`✅ Foto ${photoIndex} excluída com sucesso!`);
       } else {
-        alert('Falha ao excluir foto: ' + JSON.stringify(result));
+        throw new Error(result.detalhe || JSON.stringify(result));
       }
     } catch (err) {
-      alert('Erro de conexão ao excluir: ' + err.message);
-    } finally {
-      document.getElementById('cloud-upload-overlay').classList.remove('active');
-      itemParaExcluir = null;
-      cardParaExcluir = null;
+      // Reverte se der erro
+      if (photoIndex === 1) {
+        item.foto = prevFoto;
+        card.dataset.hasPhoto1 = prevHas;
+        card.classList.toggle('card-vertical', prevVertical);
+      } else {
+        item.foto2 = prevFoto;
+        card.dataset.hasPhoto2 = prevHas;
+      }
+      if (prevFoto) {
+        targetImg.dataset.deleted = 'false';
+        targetImg.src = prevFoto;
+        targetImg.style.opacity = '1';
+      }
+      saveLocalCache();
+      if (card.updateVisibility) card.updateVisibility();
+      alert('Falha ao excluir foto: ' + err.message);
     }
   }
 
-  // EDIÇÃO DE LOCALIZAÇÃO (BOTÃO DE LÁPIS)
+  // =========================================================================
+  // EDIÇÃO INSTANTÂNEA DE LOCALIZAÇÃO (SEM TELA DE CARREGAMENTO TRAVANDO)
+  // =========================================================================
   function abrirModalEditarLocal(item, card) {
     itemParaEditarLocal = item;
     cardParaEditarLocal = card;
@@ -809,13 +890,27 @@
     const card = cardParaEditarLocal;
     if (!item || !card) return;
 
+    itemParaEditarLocal = null;
+    cardParaEditarLocal = null;
+    document.getElementById('editLocationModal').classList.remove('active');
+
+    const locAnterior = item.localizacao;
     const locFormatada = novaLocalizacao.trim().toUpperCase() || '-';
 
-    document.getElementById('editLocationModal').classList.remove('active');
-    document.getElementById('cloud-upload-title').textContent = 'Atualizando Localização...';
-    document.getElementById('cloud-upload-desc').textContent = `Salvando endereço ${locFormatada} para ${item.codigo}...`;
-    document.getElementById('cloud-upload-overlay').classList.add('active');
+    if (locAnterior === locFormatada) {
+      showToast('Nenhuma alteração feita na localização.');
+      return;
+    }
 
+    // 1. ATUALIZA NA HORA (0ms de espera para o usuário!)
+    item.localizacao = locFormatada;
+    item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
+    const localSpan = card.querySelector('.local-text');
+    if (localSpan) localSpan.textContent = locFormatada;
+    saveLocalCache();
+    showToast(`📍 Salvando localização ${locFormatada}...`, 2200);
+
+    // 2. SINCRONIZA NA PLANILHA EM SEGUNDO PLANO
     try {
       const res = await fetch(CONFIG.API_URL, {
         method: 'POST',
@@ -827,28 +922,175 @@
       });
       const result = await res.json();
       if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
-        item.localizacao = locFormatada;
-        item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
-
-        const localSpan = card.querySelector('.local-text');
-        if (localSpan) localSpan.textContent = locFormatada;
-
-        saveLocalCache();
-        showToast(`📍 Localização alterada para ${locFormatada}!`);
+        showToast(`✅ Localização salva: ${locFormatada}`);
       } else {
-        alert('Falha ao atualizar localização: ' + JSON.stringify(result));
+        throw new Error(result.detalhe || JSON.stringify(result));
       }
     } catch (err) {
-      alert('Erro de conexão: ' + err.message);
-    } finally {
-      document.getElementById('cloud-upload-overlay').classList.remove('active');
-      itemParaEditarLocal = null;
-      cardParaEditarLocal = null;
+      // Reverte automaticamente em caso de erro de rede
+      item.localizacao = locAnterior;
+      item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
+      if (localSpan) localSpan.textContent = locAnterior;
+      saveLocalCache();
+      alert('Erro ao salvar localização na planilha: ' + err.message);
+    }
+  }
+
+  // =========================================================================
+  // ADICIONAR NOVO ITEM (BOTÃO FLUTUANTE INFERIOR - SOMENTE LOGADO)
+  // =========================================================================
+  function populateNewItemSelects() {
+    const selUnidade = document.getElementById('newItemUnidade');
+    const selFamilia = document.getElementById('newItemFamilia');
+
+    selUnidade.innerHTML = '<option value="">Selecione...</option>';
+    state.units.forEach(u => {
+      const opt = document.createElement('option');
+      opt.value = u;
+      opt.textContent = u;
+      selUnidade.appendChild(opt);
+    });
+
+    selFamilia.innerHTML = '<option value="">Selecione a família...</option>';
+    state.families.forEach(f => {
+      const opt = document.createElement('option');
+      opt.value = f;
+      opt.textContent = f;
+      selFamilia.appendChild(opt);
+    });
+  }
+
+  function updateCodigoCounter(val) {
+    const counter = document.getElementById('newItemCodigoCounter');
+    const len = val.length;
+    counter.textContent = `${len} / 12 dígitos`;
+    counter.classList.remove('valid', 'invalid');
+    if (len === 12) counter.classList.add('valid');
+    else if (len > 0) counter.classList.add('invalid');
+  }
+
+  function resetNewItemPhoto() {
+    novaFotoBase64 = '';
+    const fileInput = document.getElementById('newItemPhotoInput');
+    if (fileInput) fileInput.value = '';
+    document.getElementById('newItemPhotoPreviewWrap').style.display = 'none';
+    document.getElementById('newItemPhotoThumb').src = '';
+    document.getElementById('newItemPhotoName').textContent = '';
+    document.getElementById('btnNewItemPhoto').textContent = '📸 Adicionar Foto (Opcional)';
+  }
+
+  function abrirModalAdicionarItem() {
+    if (!state.isAuthenticated) {
+      showToast('🔒 Faça login para adicionar novos itens.');
+      return;
+    }
+
+    populateNewItemSelects();
+    document.getElementById('addItemForm').reset();
+    document.getElementById('addItemErrorMsg').style.display = 'none';
+    updateCodigoCounter('');
+    resetNewItemPhoto();
+
+    document.getElementById('addItemModal').classList.add('active');
+    setTimeout(() => document.getElementById('newItemCodigo').focus(), 100);
+  }
+
+  async function submeterNovoItem(e) {
+    e.preventDefault();
+    if (!state.isAuthenticated) return;
+
+    const errEl = document.getElementById('addItemErrorMsg');
+    errEl.style.display = 'none';
+
+    const codigo = document.getElementById('newItemCodigo').value.replace(/\D/g, '').trim();
+    const descricao = document.getElementById('newItemDescricao').value.trim().toUpperCase();
+    const unidade = document.getElementById('newItemUnidade').value.trim();
+    const localizacao = document.getElementById('newItemLocalizacao').value.trim().toUpperCase();
+    const familia = document.getElementById('newItemFamilia').value.trim();
+
+    if (!/^\d{12}$/.test(codigo)) {
+      errEl.textContent = 'O CÓDIGO deve conter exatamente 12 números (nem mais, nem menos).';
+      errEl.style.display = 'block';
+      document.getElementById('newItemCodigo').focus();
+      return;
+    }
+
+    if (!descricao || !unidade || !localizacao || !familia) {
+      errEl.textContent = 'Preencha todos os campos obrigatórios (Código, Descrição, Un. de Medida, Localização e Família).';
+      errEl.style.display = 'block';
+      return;
+    }
+
+    const jaExiste = state.allItems.some(i => i.codigo === codigo);
+    if (jaExiste) {
+      errEl.textContent = `O código ${codigo} já está cadastrado no catálogo!`;
+      errEl.style.display = 'block';
+      document.getElementById('newItemCodigo').focus();
+      return;
+    }
+
+    const fotoEnviar = novaFotoBase64;
+    const novoItem = {
+      id: Date.now(),
+      codigo,
+      familia,
+      descricao,
+      unidade,
+      localizacao,
+      foto: fotoEnviar || '',
+      foto2: '',
+      searchIndex: normalizeString(`${codigo} ${descricao} ${familia} ${localizacao}`)
+    };
+
+    // Fecha o modal e mostra o novo card imediatamente (Otimista)
+    document.getElementById('addItemModal').classList.remove('active');
+    resetNewItemPhoto();
+
+    state.allItems.unshift(novoItem);
+    extractFamiliesAndUnits();
+    renderCategories();
+    applyFilters();
+    saveLocalCache();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast(`⏳ Salvando item ${codigo} na planilha...`, 3500);
+
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'adicionar_item',
+          codigo,
+          familia,
+          descricao,
+          unidade,
+          localizacao,
+          foto: fotoEnviar || ''
+        })
+      });
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        if (result.fotoUrl) {
+          novoItem.foto = result.fotoUrl;
+        }
+        saveLocalCache();
+        showToast(`✅ Item ${codigo} cadastrado com sucesso!`);
+      } else {
+        throw new Error(result.detalhe || JSON.stringify(result));
+      }
+    } catch (err) {
+      // Remove o card otimista caso o servidor recuse ou falhe a rede
+      state.allItems = state.allItems.filter(i => i.codigo !== codigo);
+      extractFamiliesAndUnits();
+      renderCategories();
+      applyFilters();
+      saveLocalCache();
+      alert('Erro ao cadastrar novo item: ' + err.message);
     }
   }
 
   // INICIALIZAÇÃO DE EVENTOS DOS MODAIS
   document.addEventListener('DOMContentLoaded', () => {
+    // Modal Dica Câmera
     const btnCancelCam = document.getElementById('btnCancelCamera');
     const btnConfirmCam = document.getElementById('btnConfirmCamera');
     if (btnCancelCam) btnCancelCam.addEventListener('click', () => {
@@ -861,6 +1103,7 @@
       acaoDeCameraPendente = null;
     });
 
+    // Modal Excluir Foto
     document.getElementById('btnDeletePhoto1').addEventListener('click', () => executarExclusaoFoto(1));
     document.getElementById('btnDeletePhoto2').addEventListener('click', () => executarExclusaoFoto(2));
     document.getElementById('btnCancelDelete').addEventListener('click', () => {
@@ -869,6 +1112,7 @@
       cardParaExcluir = null;
     });
 
+    // Modal Editar Localização
     document.getElementById('btnCancelLocation').addEventListener('click', () => {
       document.getElementById('editLocationModal').classList.remove('active');
       itemParaEditarLocal = null;
@@ -880,10 +1124,55 @@
       salvarNovaLocalizacao(val);
     });
 
+    // Modal Ajuda Instalação
     const btnCloseInstall = document.getElementById('btnCloseInstallHelp');
     if (btnCloseInstall) btnCloseInstall.addEventListener('click', () => {
       document.getElementById('installHelpModal').classList.remove('active');
     });
+
+    // Botão Flutuante e Modal Adicionar Novo Item
+    if (DOM.btnFabAddItem) {
+      DOM.btnFabAddItem.addEventListener('click', abrirModalAdicionarItem);
+    }
+    document.getElementById('btnCancelAddItem').addEventListener('click', () => {
+      document.getElementById('addItemModal').classList.remove('active');
+      resetNewItemPhoto();
+    });
+    document.getElementById('addItemForm').addEventListener('submit', submeterNovoItem);
+
+    // Trava o campo CÓDIGO para aceitar somente números e no máximo 12 dígitos
+    const inputCod = document.getElementById('newItemCodigo');
+    inputCod.addEventListener('input', (e) => {
+      const onlyDigits = e.target.value.replace(/\D/g, '').slice(0, 12);
+      if (e.target.value !== onlyDigits) e.target.value = onlyDigits;
+      updateCodigoCounter(onlyDigits);
+      document.getElementById('addItemErrorMsg').style.display = 'none';
+    });
+
+    // Botão Foto Opcional no Modal de Novo Item
+    const btnOptPhoto = document.getElementById('btnNewItemPhoto');
+    const inpOptPhoto = document.getElementById('newItemPhotoInput');
+    btnOptPhoto.addEventListener('click', () => inpOptPhoto.click());
+    inpOptPhoto.addEventListener('change', async () => {
+      const file = inpOptPhoto.files[0];
+      if (!file) return;
+      try {
+        btnOptPhoto.textContent = '⏳ Otimizando foto...';
+        btnOptPhoto.disabled = true;
+        const { b64 } = await compressImageFile(file);
+        novaFotoBase64 = b64;
+        document.getElementById('newItemPhotoThumb').src = b64;
+        document.getElementById('newItemPhotoName').textContent = file.name || 'foto.jpg';
+        document.getElementById('newItemPhotoPreviewWrap').style.display = 'flex';
+        btnOptPhoto.textContent = '🔄 Trocar Foto (Opcional)';
+      } catch (err) {
+        alert('Erro ao carregar foto: ' + err.message);
+        resetNewItemPhoto();
+      } finally {
+        btnOptPhoto.disabled = false;
+      }
+    });
+    document.getElementById('btnRemoveNewItemPhoto').addEventListener('click', resetNewItemPhoto);
 
     initPwaInstall();
     initAuth();

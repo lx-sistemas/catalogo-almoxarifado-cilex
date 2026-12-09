@@ -19,6 +19,10 @@
   --accent-color: #2563eb;
   --accent-hover: #1d4ed8;
 
+  --navy-fab-bg: #1c3556;
+  --navy-fab-hover: #142740;
+  --navy-fab-ring: #0f2036;
+
   --whatsapp-color: #22c55e; 
   --whatsapp-hover: #16a34a;
 
@@ -58,6 +62,10 @@
   --text-primary: #e0e0e0;
   --text-secondary: #aaaaaa;
   --text-muted: #777777;
+
+  --navy-fab-bg: #2563eb;
+  --navy-fab-hover: #1d4ed8;
+  --navy-fab-ring: #1e40af;
 
   --tag-family-bg: rgba(56, 189, 248, 0.15);
   --tag-family-text: #38bdf8;
@@ -225,7 +233,7 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
 /* ==========================================================
    MAIN E GRELHA DE CARDS
    ========================================================== */
-.main-content { flex: 1; max-width: 1440px; width: 100%; margin: 0 auto; padding: 24px; }
+.main-content { flex: 1; max-width: 1440px; width: 100%; margin: 0 auto; padding: 24px 24px 96px 24px; }
 .products-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 20px; }
 
 /* MODELO 1: CARD PADRÃO (FOTO DEITADA / HORIZONTAL) */
@@ -352,6 +360,44 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
 }
 
 /* ==========================================================
+   BOTÃO FLUTUANTE INFERIOR ("+ ADICIONAR NOVO ITEM")
+   ESTILO PÍLULA AZUL MARINHO CORPORATIVO CILEX
+   ========================================================== */
+.fab-add-item {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 50px;
+  padding: 0 26px;
+  border-radius: var(--radius-full);
+  background-color: var(--navy-fab-bg);
+  color: #ffffff;
+  border: 3px solid var(--navy-fab-ring);
+  font-family: var(--font-sans);
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(15, 32, 54, 0.42);
+  transition: transform 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+.fab-add-item:hover {
+  background-color: var(--navy-fab-hover);
+  transform: translateX(-50%) translateY(-3px);
+  box-shadow: 0 12px 28px rgba(15, 32, 54, 0.52);
+}
+.fab-add-item:active {
+  transform: translateX(-50%) translateY(0);
+}
+
+/* ==========================================================
    BOTÕES DE AÇÃO - CARD HORIZONTAL (FOTO DEITADA)
    ========================================================== */
 .card-actions-container {
@@ -443,7 +489,15 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
   color: var(--text-primary);
 }
 
-/* Inputs dos Modais */
+/* Labels, Inputs e Selects dos Modais */
+.modal-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+  display: block;
+  margin-bottom: 4px;
+  letter-spacing: 0.2px;
+}
 .modal-input {
   width: 100%;
   height: 42px;
@@ -452,13 +506,113 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
   border: 1px solid var(--border-color);
   background-color: var(--bg-input);
   color: var(--text-primary);
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   outline: none;
   transition: border 0.2s, box-shadow 0.2s;
 }
 .modal-input:focus {
   border-color: var(--accent-color);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+}
+.modal-select {
+  cursor: pointer;
+}
+.modal-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* Contador de 12 dígitos */
+.code-counter {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+}
+.code-counter.valid {
+  color: #15803d;
+  background-color: #dcfce7;
+  border-color: #86efac;
+}
+.code-counter.invalid {
+  color: #b91c1c;
+  background-color: #fee2e2;
+  border-color: #fca5a5;
+}
+
+/* Caixa de Foto Opcional no Modal de Novo Item */
+.optional-photo-box {
+  border: 1.5px dashed var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  background-color: var(--bg-input);
+}
+.btn-optional-photo {
+  width: 100%;
+  height: 40px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--accent-color);
+  background-color: transparent;
+  color: var(--accent-color);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.2s, color 0.2s;
+}
+.btn-optional-photo:hover {
+  background-color: var(--accent-color);
+  color: #ffffff;
+}
+[data-theme="dark"] .btn-optional-photo {
+  border-color: #60a5fa;
+  color: #60a5fa;
+}
+[data-theme="dark"] .btn-optional-photo:hover {
+  background-color: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.new-item-photo-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+}
+.new-item-photo-preview img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.btn-remove-preview {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background-color: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.btn-remove-preview:hover {
+  background-color: #ef4444;
+  color: #ffffff;
 }
 
 /* ESTADOS, MODAIS E TOASTS */
@@ -469,20 +623,22 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
 .state-title { font-size: 1.2rem; font-weight: 700; margin-bottom: 8px; }
 .state-desc { font-size: 0.9rem; color: var(--text-muted); }
 
-.cloud-upload-overlay { position: fixed; inset: 0; background-color: rgba(0,0,0,0.8); backdrop-filter: blur(5px); display: flex; align-items: center; justify-content: center; z-index: 9999; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+.cloud-upload-overlay { position: fixed; inset: 0; background-color: rgba(0,0,0,0.8); backdrop-filter: blur(5px); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 9999; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
 .cloud-upload-overlay.active { opacity: 1; pointer-events: auto; }
-.cloud-upload-card { background-color: var(--bg-surface); padding: 30px; border-radius: var(--radius-lg); text-align: center; max-width: 360px; width: 90%; border: 1px solid var(--border-color); box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
+.cloud-upload-card { background-color: var(--bg-surface); padding: 30px; border-radius: var(--radius-lg); text-align: center; max-width: 380px; width: 100%; max-height: 92vh; overflow-y: auto; border: 1px solid var(--border-color); box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
+.cloud-upload-card.modal-card-lg { max-width: 440px; }
 .cloud-upload-title { font-size: 1.15rem; font-weight: 800; margin-bottom: 8px; color: var(--text-primary); }
 .cloud-progress-bar { width: 100%; height: 6px; background-color: var(--bg-input); border-radius: 10px; overflow: hidden; margin-top: 15px; }
 .cloud-progress-fill { width: 100%; height: 100%; background: var(--whatsapp-color); animation: progressMove 1.5s infinite linear; }
 @keyframes progressMove { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
-.toast-notification { position: fixed; bottom: 24px; right: 24px; background-color: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); padding: 12px 20px; border-radius: var(--radius-md); box-shadow: 0 5px 15px rgba(0,0,0,0.3); font-weight: 600; font-size: 0.9rem; transform: translateY(100px); opacity: 0; transition: all 0.3s; z-index: 999; }
+.toast-notification { position: fixed; bottom: 84px; right: 20px; background-color: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); padding: 12px 18px; border-radius: var(--radius-md); box-shadow: 0 6px 20px rgba(0,0,0,0.28); font-weight: 700; font-size: 0.88rem; transform: translateY(100px); opacity: 0; transition: all 0.25s; z-index: 1200; max-width: calc(100vw - 40px); }
 .toast-notification.show { transform: translateY(0); opacity: 1; }
 
 /* RESPONSIVO MOBILE */
 @media (max-width: 768px) { 
   .products-grid { grid-template-columns: 1fr; } 
   .header-container { padding: 10px 12px; }
+  .main-content { padding: 16px 14px 96px 14px; }
   .header-top {
     display: grid;
     grid-template-columns: auto 1fr auto;
@@ -519,5 +675,17 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
   }
   .product-card.card-vertical .card-media-wrapper {
     min-height: 295px;
+  }
+  .fab-add-item {
+    bottom: 16px;
+    height: 46px;
+    padding: 0 22px;
+    font-size: 0.88rem;
+  }
+  .toast-notification {
+    left: 16px;
+    right: 16px;
+    bottom: 74px;
+    text-align: center;
   }
 }

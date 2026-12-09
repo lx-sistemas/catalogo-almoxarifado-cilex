@@ -95,6 +95,15 @@
       </div>
     </main>
 
+    <!-- BOTÃO FLUTUANTE INFERIOR (SOMENTE PARA USUÁRIOS LOGADOS) -->
+    <button type="button" id="btn-fab-add-item" class="fab-add-item" style="display: none;" title="Cadastrar novo item no catálogo">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+      <span>Adicionar Novo Item</span>
+    </button>
+
     <!-- TOAST & LOADING OVERLAY -->
     <div id="toast-notification" class="toast-notification"></div>
     
@@ -106,7 +115,7 @@
       </div>
     </div>
 
-    <!-- MODAL 1: DICA DE CÂMARA -->
+    <!-- MODAL 1: DICA DE CÂMERA -->
     <div id="cameraTipModal" class="cloud-upload-overlay">
       <div class="cloud-upload-card" style="padding: 24px;">
         <div style="font-size: 3rem; margin-bottom: 12px; animation: phoneRotate 2s infinite ease-in-out;">📱↔️</div>
@@ -126,15 +135,15 @@
       <div class="cloud-upload-card" style="padding: 24px; text-align: left;">
         <h3 class="cloud-upload-title" style="text-align: center; margin-bottom: 6px;">🔐 Acesso Almoxarifado</h3>
         <p style="color: var(--text-secondary); font-size: 0.85rem; text-align: center; margin-bottom: 18px;">
-          Faça login para adicionar, alterar ou excluir fotos e editar localizações.
+          Faça login para cadastrar itens, gerenciar fotos e editar localizações.
         </p>
         <form id="loginForm" style="display: flex; flex-direction: column; gap: 12px;">
           <div>
-            <label style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 4px;">Usuário</label>
+            <label class="modal-label" for="loginUser">Usuário</label>
             <input type="text" id="loginUser" class="modal-input" placeholder="Digite o usuário" autocomplete="username" required>
           </div>
           <div>
-            <label style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 4px;">Senha</label>
+            <label class="modal-label" for="loginPass">Senha</label>
             <input type="password" id="loginPass" class="modal-input" placeholder="Digite a senha" autocomplete="current-password" required>
           </div>
           <p id="loginErrorMsg" style="color: #ef4444; font-size: 0.8rem; font-weight: 600; display: none; text-align: center;">
@@ -171,7 +180,7 @@
         <p id="editLocationItemInfo" style="color: var(--text-secondary); font-size: 0.82rem; text-align: center; margin-bottom: 16px;"></p>
         <form id="editLocationForm" style="display: flex; flex-direction: column; gap: 12px;">
           <div>
-            <label style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 4px;">Nova Localização</label>
+            <label class="modal-label" for="editLocationInput">Nova Localização</label>
             <input type="text" id="editLocationInput" class="modal-input" placeholder="Ex: A01, B12, PRAT-03..." required>
           </div>
           <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
@@ -199,6 +208,101 @@
           Toque no ícone <b>Compartilhar</b> na barra inferior e escolha <b>Adicionar à Tela de Início</b>.
         </div>
         <button type="button" id="btnCloseInstallHelp" class="whatsapp-action-btn" style="width: 100%;">Entendi</button>
+      </div>
+    </div>
+
+    <!-- MODAL 6: ADICIONAR NOVO ITEM (SOMENTE LOGADO) -->
+    <div id="addItemModal" class="cloud-upload-overlay">
+      <div class="cloud-upload-card modal-card-lg" style="padding: 24px; text-align: left;">
+        <h3 class="cloud-upload-title" style="text-align: center; margin-bottom: 4px;">📦 Adicionar Novo Item</h3>
+        <p style="color: var(--text-secondary); font-size: 0.82rem; text-align: center; margin-bottom: 16px;">
+          Preencha os campos obrigatórios para cadastrar o item na planilha.
+        </p>
+
+        <form id="addItemForm" style="display: flex; flex-direction: column; gap: 12px;">
+          <!-- CÓDIGO (12 dígitos numéricos obrigatórios) -->
+          <div>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+              <label class="modal-label" style="margin-bottom: 0;" for="newItemCodigo">CÓDIGO: *</label>
+              <span id="newItemCodigoCounter" class="code-counter">0 / 12 dígitos</span>
+            </div>
+            <input
+              type="text"
+              id="newItemCodigo"
+              class="modal-input"
+              inputmode="numeric"
+              autocomplete="off"
+              maxlength="12"
+              placeholder="Somente 12 números (Ex: 402040180962)"
+              required
+            >
+          </div>
+
+          <!-- DESCRIÇÃO -->
+          <div>
+            <label class="modal-label" for="newItemDescricao">DESCRIÇÃO: *</label>
+            <input
+              type="text"
+              id="newItemDescricao"
+              class="modal-input"
+              placeholder="Ex: CABO PP 4 X 25 MM²"
+              autocomplete="off"
+              required
+            >
+          </div>
+
+          <!-- UN DE MEDIDA & LOCALIZAÇÃO -->
+          <div class="modal-row-2">
+            <div>
+              <label class="modal-label" for="newItemUnidade">UN. DE MEDIDA: *</label>
+              <select id="newItemUnidade" class="modal-input modal-select" required>
+                <option value="">Selecione...</option>
+              </select>
+            </div>
+            <div>
+              <label class="modal-label" for="newItemLocalizacao">LOCALIZAÇÃO: *</label>
+              <input
+                type="text"
+                id="newItemLocalizacao"
+                class="modal-input"
+                placeholder="Ex: A01, B12..."
+                autocomplete="off"
+                required
+              >
+            </div>
+          </div>
+
+          <!-- FAMÍLIA -->
+          <div>
+            <label class="modal-label" for="newItemFamilia">FAMÍLIA: *</label>
+            <select id="newItemFamilia" class="modal-input modal-select" required>
+              <option value="">Selecione a família...</option>
+            </select>
+          </div>
+
+          <!-- FOTO OPCIONAL -->
+          <div class="optional-photo-box">
+            <input type="file" id="newItemPhotoInput" accept="image/*" style="display: none;">
+            <button type="button" id="btnNewItemPhoto" class="btn-optional-photo">
+              📸 Adicionar Foto (Opcional)
+            </button>
+            <div id="newItemPhotoPreviewWrap" class="new-item-photo-preview" style="display: none;">
+              <img id="newItemPhotoThumb" src="" alt="Prévia da foto">
+              <div style="flex: 1; min-width: 0;">
+                <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-primary);">Foto selecionada</div>
+                <div id="newItemPhotoName" style="font-size: 0.72rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></div>
+              </div>
+              <button type="button" id="btnRemoveNewItemPhoto" class="btn-remove-preview" title="Remover foto">✕</button>
+            </div>
+          </div>
+
+          <p id="addItemErrorMsg" style="color: #ef4444; font-size: 0.82rem; font-weight: 700; display: none; text-align: center;"></p>
+
+          <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 4px;">
+            <button type="submit" id="btnSubmitNewItem" class="whatsapp-action-btn" style="width: 100%;">✅ Salvar Novo Item</button>
+            <button type="button" id="btnCancelAddItem" class="btn-modal-cancel">Cancelar</button>
+          </div>
+        </form>
       </div>
     </div>
 
