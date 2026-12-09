@@ -12,7 +12,6 @@
     IMAGE_JPEG_QUALITY: 0.78,
     STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v29',
     THEME_STORAGE_KEY: 'catalogo_estoque_theme',
-    IMAGE_EXTENSIONS: ['jpg', 'png', 'jpeg', 'webp', 'jfif', 'avif', 'gif'],
     SCROLL_STEP: 260
   };
 
@@ -443,29 +442,28 @@
     DOM.itemsCounter.innerHTML = `<span class="counter-num">${state.displayedCount}</span> / ${state.filteredItems.length}`;
   }
 
-  // CRIAÇÃO DO CARD
+  // CRIAÇÃO DO CARD (SEM REQUISIÇÕES 404 NO GITHUB PAGES)
   function createCard(item) {
     const card = document.createElement('article');
     card.className = 'product-card';
     card.dataset.codigo = item.codigo;
 
-    const hasPhotoData = Boolean(item.foto);
-    const imgSrc1 = hasPhotoData ? item.foto : `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[0]}`;
-    const imgSrc2 = item.foto2 ? item.foto2 : `${encodeURIComponent(item.codigo)}_2.${CONFIG.IMAGE_EXTENSIONS[0]}`;
+    const hasPhoto1 = Boolean(item.foto);
+    const hasPhoto2 = Boolean(item.foto2);
 
-    card.dataset.hasPhoto1 = hasPhotoData ? 'true' : 'false';
-    card.dataset.hasPhoto2 = Boolean(item.foto2) ? 'true' : 'false';
+    card.dataset.hasPhoto1 = hasPhoto1 ? 'true' : 'false';
+    card.dataset.hasPhoto2 = hasPhoto2 ? 'true' : 'false';
 
     card.innerHTML = `
       <div class="card-media-wrapper" title="Deslize para os lados para alternar fotos">
         <div class="card-image-container container-1">
           <div class="image-placeholder ph-1"><div class="spinner-small"></div></div>
-          <img class="card-image img-1" src="${imgSrc1}" alt="${escapeHtml(item.descricao)}" style="opacity: 0;" data-ext-index="0" data-has-api="${hasPhotoData}">
+          <img class="card-image img-1" ${hasPhoto1 ? `src="${item.foto}"` : ''} loading="lazy" alt="${escapeHtml(item.descricao)}" style="opacity: 0;">
         </div>
         
         <div class="card-image-container container-2" style="display: none;">
           <div class="image-placeholder ph-2" style="display:none;"><div class="spinner-small"></div></div>
-          <img class="card-image img-2" src="${imgSrc2}" alt="${escapeHtml(item.descricao)} (Detalhe)" style="display: none; opacity: 0;" data-ext-index="0" data-has-api="${Boolean(item.foto2)}">
+          <img class="card-image img-2" ${hasPhoto2 ? `src="${item.foto2}"` : ''} loading="lazy" alt="${escapeHtml(item.descricao)} (Detalhe)" style="display: none; opacity: 0;">
         </div>
         
         <div class="photo-dots" style="display:none; position:absolute; bottom:8px; left:50%; transform:translateX(-50%); gap:6px; z-index:10;">
@@ -625,25 +623,9 @@
     };
 
     img1.onerror = () => {
-      if (img1.dataset.deleted === 'true') {
-        card.dataset.hasPhoto1 = 'false';
-        card.updateVisibility();
-        return;
-      }
-      if (img1.dataset.hasApi === 'true') {
-        img1.dataset.hasApi = 'false';
-        img1.dataset.extIndex = '0';
-        img1.src = `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[0]}`;
-        return;
-      }
-      let extIdx = parseInt(img1.dataset.extIndex) + 1;
-      if (extIdx < CONFIG.IMAGE_EXTENSIONS.length) {
-        img1.dataset.extIndex = extIdx;
-        img1.src = `${encodeURIComponent(item.codigo)}.${CONFIG.IMAGE_EXTENSIONS[extIdx]}`;
-      } else {
-        card.dataset.hasPhoto1 = 'false';
-        card.updateVisibility();
-      }
+      card.dataset.hasPhoto1 = 'false';
+      card.classList.remove('card-vertical');
+      card.updateVisibility();
     };
 
     img2.onload = () => {
@@ -654,20 +636,13 @@
     };
 
     img2.onerror = () => {
-      if (img2.dataset.deleted === 'true') {
-        card.dataset.hasPhoto2 = 'false';
-        card.updateVisibility();
-        return;
-      }
-      let extIdx = parseInt(img2.dataset.extIndex) + 1;
-      if (extIdx < CONFIG.IMAGE_EXTENSIONS.length) {
-        img2.dataset.extIndex = extIdx;
-        img2.src = `${encodeURIComponent(item.codigo)}_2.${CONFIG.IMAGE_EXTENSIONS[extIdx]}`;
-      } else {
-        card.dataset.hasPhoto2 = 'false';
-        card.updateVisibility();
-      }
+      card.dataset.hasPhoto2 = 'false';
+      card.updateVisibility();
     };
+
+    // Garante detecção imediata caso a imagem já esteja em cache no navegador
+    if (hasPhoto1 && img1.complete && img1.naturalWidth > 0) img1.onload();
+    if (hasPhoto2 && img2.complete && img2.naturalWidth > 0) img2.onload();
 
     card.updateVisibility();
     return card;
@@ -704,7 +679,6 @@
           targetImg.src = b64;
           targetImg.style.opacity = '1';
           targetImg.style.display = 'block';
-          targetImg.dataset.extIndex = 0;
 
           if (photoIndex === 1) {
             if (height > width) card.classList.add('card-vertical');
