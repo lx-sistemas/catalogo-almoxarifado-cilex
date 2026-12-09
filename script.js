@@ -7,10 +7,10 @@
     AUTH_PASS: '2026',
     AUTH_STORAGE_KEY: 'catalogo_almox_logged_in_v1',
     BATCH_SIZE: 50,
-    // Compressão otimizada: mantém nitidez total e reduz o arquivo em ~70% para upload muito mais rápido
     MAX_IMAGE_DIMENSION: 1080,
     IMAGE_JPEG_QUALITY: 0.78,
-    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v29',
+    MAX_PDF_BYTES: 12 * 1024 * 1024, // 12 MB
+    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v32',
     THEME_STORAGE_KEY: 'catalogo_estoque_theme',
     SCROLL_STEP: 260
   };
@@ -33,6 +33,13 @@
   let cardParaExcluir = null;
   let itemParaEditarLocal = null;
   let cardParaEditarLocal = null;
+  let itemParaEditarFamilia = null;
+  let cardParaEditarFamilia = null;
+  let itemParaEditarUnidade = null;
+  let cardParaEditarUnidade = null;
+  let itemParaExcluirDefinitivo = null;
+  let itemFdsAtual = null;
+  let cardFdsAtual = null;
   let deferredInstallPrompt = null;
   let novaFotoBase64 = '';
 
@@ -61,6 +68,28 @@
     return str ? String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() : '';
   }
 
+  // Verifica se a família do item pertence às 5 famílias elegíveis para FDS:
+  // INFLAMÁVEL / INFLAMÁVEIS, COLAS, ADESIVOS, TINTAS e LUBRIFICANTES
+  function isFdsEligibleFamily(familia) {
+    const f = normalizeString(familia);
+    return (
+      f.includes('inflamav') ||
+      f === 'cola' ||
+      f === 'colas' ||
+      f.startsWith('cola ') ||
+      f.startsWith('colas ') ||
+      f === 'adesivo' ||
+      f === 'adesivos' ||
+      f.startsWith('adesivo') ||
+      f === 'tinta' ||
+      f === 'tintas' ||
+      f.startsWith('tinta') ||
+      f === 'lubrificante' ||
+      f === 'lubrificantes' ||
+      f.startsWith('lubrificante')
+    );
+  }
+
   function showToast(msg, dur = 3200) {
     DOM.toast.textContent = msg;
     DOM.toast.classList.add('show');
@@ -80,9 +109,9 @@
         descricao: i.descricao,
         unidade: i.unidade,
         localizacao: i.localizacao,
-        // Não grava Base64 gigante no localStorage para manter a gravação instantânea
         foto: (i.foto && i.foto.startsWith('data:')) ? '' : i.foto,
-        foto2: (i.foto2 && i.foto2.startsWith('data:')) ? '' : i.foto2
+        foto2: (i.foto2 && i.foto2.startsWith('data:')) ? '' : i.foto2,
+        fds: i.fds || ''
       }));
       localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(rawToSave));
     } catch (e) {
@@ -120,6 +149,16 @@
         };
         img.src = e.target.result;
       };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // LEITURA DE ARQUIVO PDF EM BASE64
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Falha ao ler o arquivo PDF.'));
+      reader.onload = (e) => resolve(e.target.result);
       reader.readAsDataURL(file);
     });
   }
@@ -172,7 +211,7 @@
       } else {
         DOM.btnAuthToggle.innerHTML = '🔒 Entrar';
         DOM.btnAuthToggle.classList.remove('logged-in');
-        DOM.btnAuthToggle.title = 'Fazer login para cadastrar itens, editar fotos e localizações';
+        DOM.btnAuthToggle.title = 'Fazer login para cadastrar itens, editar fotos, FDS, famílias e localizações';
       }
     }
     if (DOM.btnFabAddItem) {
@@ -333,6 +372,7 @@
       localizacao: String(i.localizacao || '-').trim(),
       foto: String(i.foto || '').trim(),
       foto2: String(i.foto2 || '').trim(),
+      fds: String(i.fds || '').trim(),
       searchIndex: normalizeString(`${i.codigo} ${i.descricao} ${i.familia} ${i.localizacao}`)
     })).filter(i => i.codigo || i.descricao);
 
@@ -442,7 +482,7 @@
     DOM.itemsCounter.innerHTML = `<span class="counter-num">${state.displayedCount}</span> / ${state.filteredItems.length}`;
   }
 
-  // CRIAÇÃO DO CARD (SEM REQUISIÇÕES 404 NO GITHUB PAGES)
+  // CRIAÇÃO DO CARD (FAMÍLIA CLICÁVEL LOGADO + FDS PARA 5 FAMÍLIAS)
   function createCard(item) {
     const card = document.createElement('article');
     card.className = 'product-card';
@@ -453,6 +493,14 @@
 
     card.dataset.hasPhoto1 = hasPhoto1 ? 'true' : 'false';
     card.dataset.hasPhoto2 = hasPhoto2 ? 'true' : 'false';
+
+    const familyBadgeHtml = state.isAuthenticated
+      ? `<button type="button" class="badge badge-family badge-family-editable" title="Clique para alterar a família"><span class="family-text">${escapeHtml(item.familia)}</span> <span class="family-edit-icon">✏️</span></button>`
+      : `<span class="badge badge-family"><span class="family-text">${escapeHtml(item.familia)}</span></span>`;
+
+    const unitBadgeHtml = state.isAuthenticated
+      ? `<button type="button" class="badge badge-um badge-um-editable" title="Clique para alterar a unidade de medida"><span class="um-text">${escapeHtml(item.unidade)}</span> <span class="um-edit-icon">✏️</span></button>`
+      : `<span class="badge badge-um"><span class="um-text">${escapeHtml(item.unidade)}</span></span>`;
 
     card.innerHTML = `
       <div class="card-media-wrapper" title="Deslize para os lados para alternar fotos">
@@ -474,8 +522,9 @@
       
       <div class="card-body">
         <div class="card-badges">
-          <span class="badge badge-family">${escapeHtml(item.familia)}</span>
-          <span class="badge badge-um">${escapeHtml(item.unidade)}</span>
+          ${familyBadgeHtml}
+          ${unitBadgeHtml}
+          <span class="fds-slot"></span>
         </div>
         <h3 class="card-title-desc" title="${escapeHtml(item.descricao)}">${escapeHtml(item.descricao)}</h3>
         <div class="card-metadata">
@@ -500,7 +549,9 @@
     const dot1 = card.querySelector('.dot-1');
     const dot2 = card.querySelector('.dot-2');
     const containerBtn = card.querySelector('.card-actions-container');
+    const fdsSlot = card.querySelector('.fds-slot');
     const btnEditLocal = card.querySelector('.btn-edit-local');
+    const btnEditFamily = card.querySelector('.badge-family-editable');
 
     if (btnEditLocal) {
       btnEditLocal.onclick = (e) => {
@@ -508,6 +559,67 @@
         abrirModalEditarLocal(item, card);
       };
     }
+
+    if (btnEditFamily) {
+      btnEditFamily.onclick = (e) => {
+        e.stopPropagation();
+        abrirModalEditarFamilia(item, card);
+      };
+    }
+
+    const btnEditUnit = card.querySelector('.badge-um-editable');
+    if (btnEditUnit) {
+      btnEditUnit.onclick = (e) => {
+        e.stopPropagation();
+        abrirModalEditarUnidade(item, card);
+      };
+    }
+
+    // RENDERIZAÇÃO DO BOTÃO FDS (INFLAMÁVEL, COLAS, ADESIVOS, TINTAS E LUBRIFICANTES)
+    card.updateFdsUI = function (isUploading = false) {
+      if (!fdsSlot) return;
+      if (!isFdsEligibleFamily(item.familia)) {
+        fdsSlot.innerHTML = '';
+        return;
+      }
+
+      const hasFds = Boolean(item.fds);
+
+      if (isUploading) {
+        fdsSlot.innerHTML = `<button type="button" class="badge-fds has-fds" disabled>⏳ FDS...</button>`;
+        return;
+      }
+
+      if (hasFds) {
+        fdsSlot.innerHTML = `
+          <button type="button" class="badge-fds has-fds" title="${state.isAuthenticated ? 'Abrir, alterar ou excluir PDF da FDS' : 'Abrir Ficha com Dados de Segurança (FDS)'}">
+            📄 FDS
+          </button>
+        `;
+        const btnFds = fdsSlot.querySelector('.badge-fds');
+        btnFds.onclick = (e) => {
+          e.stopPropagation();
+          if (state.isAuthenticated) {
+            abrirModalGerenciarFds(item, card);
+          } else {
+            window.open(item.fds, '_blank', 'noopener,noreferrer');
+          }
+        };
+      } else if (state.isAuthenticated) {
+        fdsSlot.innerHTML = `
+          <button type="button" class="badge-fds add-fds" title="Adicionar PDF da FDS">
+            + FDS
+          </button>
+        `;
+        const btnAddFds = fdsSlot.querySelector('.badge-fds');
+        btnAddFds.onclick = (e) => {
+          e.stopPropagation();
+          selecionarEEnviarFds(item, card);
+        };
+      } else {
+        fdsSlot.innerHTML = '';
+      }
+    };
 
     card.updateVisibility = function () {
       const h1 = card.dataset.hasPhoto1 === 'true';
@@ -542,6 +654,8 @@
         ph1.innerHTML = `<div style="display:flex; flex-direction:column; align-items:center; gap:8px; color:var(--text-muted);"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg><span style="font-size: 0.8rem; font-weight: 600;">Sem foto</span></div>`;
       }
 
+      card.updateFdsUI(false);
+
       if (!state.isAuthenticated) {
         containerBtn.style.display = 'none';
         containerBtn.innerHTML = '';
@@ -553,24 +667,36 @@
       if (!h1 && !h2) {
         containerBtn.innerHTML = `
           <button type="button" class="whatsapp-action-btn btn-p1">📸 Adicionar foto 1</button>
+          <div class="card-delete-row">
+            <button type="button" class="btn-excluir-item btn-del-item">❌ Excluir item</button>
+          </div>
         `;
       } else if (h1 && !h2) {
         containerBtn.innerHTML = `
           <button type="button" class="btn-alterar-azul btn-p1">📷 Alterar foto 1</button>
           <button type="button" class="whatsapp-action-btn btn-p2">📸 Adicionar foto 2</button>
-          <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
+          <div class="card-delete-row">
+            <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
+            <button type="button" class="btn-excluir-item btn-del-item">❌ Excluir item</button>
+          </div>
         `;
       } else if (!h1 && h2) {
         containerBtn.innerHTML = `
           <button type="button" class="whatsapp-action-btn btn-p1">📸 Adicionar foto 1</button>
           <button type="button" class="btn-alterar-azul btn-p2">📷 Alterar foto 2</button>
-          <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
+          <div class="card-delete-row">
+            <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
+            <button type="button" class="btn-excluir-item btn-del-item">❌ Excluir item</button>
+          </div>
         `;
       } else {
         containerBtn.innerHTML = `
           <button type="button" class="btn-alterar-azul btn-p1">📷 Alterar foto 1</button>
           <button type="button" class="btn-alterar-azul btn-p2">📷 Alterar foto 2</button>
-          <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
+          <div class="card-delete-row">
+            <button type="button" class="btn-excluir btn-del">🗑️ Excluir foto</button>
+            <button type="button" class="btn-excluir-item btn-del-item">❌ Excluir item</button>
+          </div>
         `;
       }
 
@@ -582,6 +708,9 @@
 
       const bDel = containerBtn.querySelector('.btn-del');
       if (bDel) bDel.onclick = (e) => { e.stopPropagation(); abrirModalExcluirFoto(item, card); };
+
+      const bDelItem = containerBtn.querySelector('.btn-del-item');
+      if (bDelItem) bDelItem.onclick = (e) => { e.stopPropagation(); abrirModalExcluirItem(item); };
     };
 
     wrapper.addEventListener('scroll', () => {
@@ -640,12 +769,345 @@
       card.updateVisibility();
     };
 
-    // Garante detecção imediata caso a imagem já esteja em cache no navegador
     if (hasPhoto1 && img1.complete && img1.naturalWidth > 0) img1.onload();
     if (hasPhoto2 && img2.complete && img2.naturalWidth > 0) img2.onload();
 
     card.updateVisibility();
     return card;
+  }
+
+  // =========================================================================
+  // EDIÇÃO INSTANTÂNEA DE FAMÍLIA (CLICANDO NO BADGE DA FAMÍLIA)
+  // =========================================================================
+  function abrirModalEditarFamilia(item, card) {
+    if (!state.isAuthenticated) return;
+    itemParaEditarFamilia = item;
+    cardParaEditarFamilia = card;
+
+    document.getElementById('editFamilyItemInfo').textContent = `${item.codigo} - ${item.descricao}`;
+    const sel = document.getElementById('editFamilySelect');
+    sel.innerHTML = '';
+
+    const famList = new Set(state.families);
+    if (item.familia) famList.add(item.familia);
+
+    Array.from(famList)
+      .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      .forEach(f => {
+        const opt = document.createElement('option');
+        opt.value = f;
+        opt.textContent = f;
+        if (f === item.familia) opt.selected = true;
+        sel.appendChild(opt);
+      });
+
+    document.getElementById('editFamilyModal').classList.add('active');
+    setTimeout(() => sel.focus(), 100);
+  }
+
+  async function salvarNovaFamilia(novaFamiliaRaw) {
+    const item = itemParaEditarFamilia;
+    const card = cardParaEditarFamilia;
+    if (!item || !card) return;
+
+    itemParaEditarFamilia = null;
+    cardParaEditarFamilia = null;
+    document.getElementById('editFamilyModal').classList.remove('active');
+
+    const familiaAnterior = item.familia;
+    const novaFamilia = String(novaFamiliaRaw || '').trim();
+
+    if (!novaFamilia || familiaAnterior === novaFamilia) {
+      showToast('Nenhuma alteração feita na família.');
+      return;
+    }
+
+    // 1. ATUALIZA NA HORA NA TELA (INCLUINDO VISIBILIDADE DO BOTÃO FDS)
+    item.familia = novaFamilia;
+    item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
+
+    const famSpan = card.querySelector('.family-text');
+    if (famSpan) famSpan.textContent = novaFamilia;
+    if (card.updateFdsUI) card.updateFdsUI(false);
+
+    extractFamiliesAndUnits();
+    renderCategories();
+    saveLocalCache();
+    showToast(`🏷️ Salvando família ${novaFamilia}...`, 2200);
+
+    // 2. GRAVA NA PLANILHA EM SEGUNDO PLANO
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'alterar_familia',
+          codigo: item.codigo,
+          familia: novaFamilia
+        })
+      });
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        showToast(`✅ Família alterada para ${novaFamilia}!`);
+      } else {
+        throw new Error(result.detalhe || JSON.stringify(result));
+      }
+    } catch (err) {
+      // Reverte automaticamente em caso de erro de rede
+      item.familia = familiaAnterior;
+      item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
+      if (famSpan) famSpan.textContent = familiaAnterior;
+      if (card.updateFdsUI) card.updateFdsUI(false);
+      extractFamiliesAndUnits();
+      renderCategories();
+      saveLocalCache();
+      alert('Erro ao salvar família na planilha: ' + err.message);
+    }
+  }
+
+  // =========================================================================
+  // EDIÇÃO INSTANTÂNEA DE UNIDADE DE MEDIDA (CLICANDO NO BADGE DA UNIDADE)
+  // =========================================================================
+  function abrirModalEditarUnidade(item, card) {
+    if (!state.isAuthenticated) return;
+    itemParaEditarUnidade = item;
+    cardParaEditarUnidade = card;
+
+    document.getElementById('editUnitItemInfo').textContent = `${item.codigo} - ${item.descricao}`;
+    const sel = document.getElementById('editUnitSelect');
+    sel.innerHTML = '';
+
+    const unitList = new Set(state.units);
+    if (item.unidade) unitList.add(item.unidade);
+
+    Array.from(unitList)
+      .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      .forEach(u => {
+        const opt = document.createElement('option');
+        opt.value = u;
+        opt.textContent = u;
+        if (u === item.unidade) opt.selected = true;
+        sel.appendChild(opt);
+      });
+
+    document.getElementById('editUnitModal').classList.add('active');
+    setTimeout(() => sel.focus(), 100);
+  }
+
+  async function salvarNovaUnidade(novaUnidadeRaw) {
+    const item = itemParaEditarUnidade;
+    const card = cardParaEditarUnidade;
+    if (!item || !card) return;
+
+    itemParaEditarUnidade = null;
+    cardParaEditarUnidade = null;
+    document.getElementById('editUnitModal').classList.remove('active');
+
+    const unidadeAnterior = item.unidade;
+    const novaUnidade = String(novaUnidadeRaw || '').trim().toUpperCase();
+
+    if (!novaUnidade || unidadeAnterior === novaUnidade) {
+      showToast('Nenhuma alteração feita na unidade de medida.');
+      return;
+    }
+
+    // 1. Atualiza na hora na tela
+    item.unidade = novaUnidade;
+    const umSpan = card.querySelector('.um-text');
+    if (umSpan) umSpan.textContent = novaUnidade;
+
+    extractFamiliesAndUnits();
+    saveLocalCache();
+    showToast(`📏 Salvando unidade ${novaUnidade}...`, 2200);
+
+    // 2. Grava na Coluna D da planilha em segundo plano
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'alterar_unidade',
+          codigo: item.codigo,
+          unidade: novaUnidade
+        })
+      });
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        showToast(`✅ Unidade alterada para ${novaUnidade}!`);
+      } else {
+        throw new Error(result.detalhe || JSON.stringify(result));
+      }
+    } catch (err) {
+      item.unidade = unidadeAnterior;
+      if (umSpan) umSpan.textContent = unidadeAnterior;
+      extractFamiliesAndUnits();
+      saveLocalCache();
+      alert('Erro ao salvar unidade de medida na planilha: ' + err.message);
+    }
+  }
+
+  // =========================================================================
+  // EXCLUSÃO DE ITEM COM CONFIRMAÇÃO (PLANILHA + FOTOS + FDS)
+  // =========================================================================
+  function abrirModalExcluirItem(item) {
+    if (!state.isAuthenticated) return;
+    itemParaExcluirDefinitivo = item;
+    document.getElementById('deleteItemDesc').innerHTML =
+      `Tem certeza que deseja excluir o item:<br><b>${escapeHtml(item.codigo)}</b> - ${escapeHtml(item.descricao)}?`;
+    document.getElementById('deleteItemModal').classList.add('active');
+  }
+
+  async function executarExclusaoItem() {
+    const item = itemParaExcluirDefinitivo;
+    if (!item) return;
+
+    itemParaExcluirDefinitivo = null;
+    document.getElementById('deleteItemModal').classList.remove('active');
+
+    const indexOriginal = state.allItems.findIndex(i => i.codigo === item.codigo);
+    if (indexOriginal === -1) return;
+
+    // 1. Remove imediatamente da tela e atualiza contador/filtros
+    state.allItems.splice(indexOriginal, 1);
+    extractFamiliesAndUnits();
+    if (state.selectedFamily !== 'TODOS' && !state.families.includes(state.selectedFamily)) {
+      state.selectedFamily = 'TODOS';
+    }
+    renderCategories();
+    applyFilters();
+    saveLocalCache();
+    showToast(`🗑️ Excluindo item ${item.codigo} da planilha...`, 3000);
+
+    // 2. Exclui linha na planilha e limpa arquivos no Drive em segundo plano
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'excluir_item',
+          codigo: item.codigo
+        })
+      });
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        showToast(`✅ Item ${item.codigo} excluído com sucesso!`);
+      } else {
+        throw new Error(result.detalhe || JSON.stringify(result));
+      }
+    } catch (err) {
+      // Reverte caso ocorra erro de rede ou permissão
+      state.allItems.splice(indexOriginal, 0, item);
+      extractFamiliesAndUnits();
+      renderCategories();
+      applyFilters();
+      saveLocalCache();
+      alert('Erro ao excluir item na planilha: ' + err.message);
+    }
+  }
+
+  // =========================================================================
+  // GESTÃO DE FDS (SOMENTE PDF - INFLAMÁVEL, COLAS, ADESIVOS, TINTAS, LUBRIFICANTES)
+  // =========================================================================
+  function abrirModalGerenciarFds(item, card) {
+    itemFdsAtual = item;
+    cardFdsAtual = card;
+    document.getElementById('fdsModalItemInfo').innerHTML = `<b>${escapeHtml(item.codigo)}</b><br>${escapeHtml(item.descricao)}`;
+    document.getElementById('fdsActionModal').classList.add('active');
+  }
+
+  function selecionarEEnviarFds(item, card) {
+    if (!state.isAuthenticated) return;
+
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = 'application/pdf,.pdf';
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+
+    inp.onchange = async () => {
+      const file = inp.files[0];
+      document.body.removeChild(inp);
+      if (!file) return;
+
+      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+      if (!isPdf) {
+        alert('Apenas arquivos em formato PDF (.pdf) são aceitos para a FDS!');
+        return;
+      }
+
+      if (file.size > CONFIG.MAX_PDF_BYTES) {
+        alert(`O PDF excede o limite de ${Math.round(CONFIG.MAX_PDF_BYTES / 1024 / 1024)} MB.`);
+        return;
+      }
+
+      if (card.updateFdsUI) card.updateFdsUI(true);
+      showToast(`☁️ Enviando FDS (PDF) de ${item.codigo}...`, 4000);
+
+      try {
+        const pdfBase64 = await readFileAsDataUrl(file);
+        const res = await fetch(CONFIG.API_URL, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'upload_fds',
+            codigo: item.codigo,
+            pdf: pdfBase64
+          })
+        });
+        const result = await res.json();
+
+        if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso') && result.fdsUrl) {
+          item.fds = result.fdsUrl;
+          saveLocalCache();
+          showToast(`✅ FDS (PDF) de ${item.codigo} salva com sucesso!`);
+        } else {
+          throw new Error(result.detalhe || JSON.stringify(result));
+        }
+      } catch (err) {
+        alert('Erro ao enviar PDF da FDS: ' + err.message);
+      } finally {
+        if (card.updateFdsUI) card.updateFdsUI(false);
+      }
+    };
+
+    inp.click();
+  }
+
+  async function excluirFdsAtual() {
+    const item = itemFdsAtual;
+    const card = cardFdsAtual;
+    if (!item || !card) return;
+
+    if (!confirm(`Deseja realmente excluir o PDF da FDS do item ${item.codigo}?`)) {
+      return;
+    }
+
+    document.getElementById('fdsActionModal').classList.remove('active');
+    itemFdsAtual = null;
+    cardFdsAtual = null;
+
+    const prevFds = item.fds;
+    item.fds = '';
+    saveLocalCache();
+    if (card.updateFdsUI) card.updateFdsUI(false);
+    showToast(`🗑️ Excluindo FDS de ${item.codigo}...`, 2500);
+
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'excluir_fds',
+          codigo: item.codigo
+        })
+      });
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        showToast(`✅ FDS (PDF) excluída com sucesso!`);
+      } else {
+        throw new Error(result.detalhe || JSON.stringify(result));
+      }
+    } catch (err) {
+      item.fds = prevFds;
+      saveLocalCache();
+      if (card.updateFdsUI) card.updateFdsUI(false);
+      alert('Falha ao excluir PDF da FDS: ' + err.message);
+    }
   }
 
   // =========================================================================
@@ -664,7 +1126,6 @@
         document.body.removeChild(inp);
         if (!file) return;
 
-        // Salva estado anterior caso precise reverter se cair a internet
         const prevFoto = photoIndex === 1 ? item.foto : item.foto2;
         const prevHas = photoIndex === 1 ? card.dataset.hasPhoto1 : card.dataset.hasPhoto2;
         const prevVertical = card.classList.contains('card-vertical');
@@ -673,7 +1134,6 @@
           showToast(`⏳ Otimizando foto ${photoIndex}...`, 2500);
           const { b64, width, height } = await compressImageFile(file);
 
-          // 1. ATUALIZA A TELA IMEDIATAMENTE (SEM TRAVAR O APP)
           const targetImg = card.querySelector('.img-' + photoIndex);
           targetImg.dataset.deleted = 'false';
           targetImg.src = b64;
@@ -692,7 +1152,6 @@
 
           if (card.updateVisibility) card.updateVisibility();
 
-          // Marca os botões do card como sincronizando sem travar o resto da página
           const actionBtns = card.querySelectorAll('.card-actions-container button');
           actionBtns.forEach(b => { b.disabled = true; });
           const activeBtn = card.querySelector(photoIndex === 1 ? '.btn-p1' : '.btn-p2');
@@ -700,7 +1159,6 @@
 
           showToast(`☁️ Enviando foto ${photoIndex} em segundo plano...`, 3500);
 
-          // 2. ENVIA PARA O GOOGLE DRIVE EM SEGUNDO PLANO
           const res = await fetch(CONFIG.API_URL, {
             method: 'POST',
             body: JSON.stringify({
@@ -723,7 +1181,6 @@
             throw new Error(result.detalhe || JSON.stringify(result));
           }
         } catch (err) {
-          // Reverte se houver falha
           if (photoIndex === 1) {
             item.foto = prevFoto;
             card.dataset.hasPhoto1 = prevHas;
@@ -788,7 +1245,6 @@
     const prevHas = photoIndex === 1 ? card.dataset.hasPhoto1 : card.dataset.hasPhoto2;
     const prevVertical = card.classList.contains('card-vertical');
 
-    // Remove imediatamente da tela
     const targetImg = card.querySelector('.img-' + photoIndex);
     targetImg.dataset.deleted = 'true';
     targetImg.removeAttribute('src');
@@ -824,7 +1280,6 @@
         throw new Error(result.detalhe || JSON.stringify(result));
       }
     } catch (err) {
-      // Reverte se der erro
       if (photoIndex === 1) {
         item.foto = prevFoto;
         card.dataset.hasPhoto1 = prevHas;
@@ -845,7 +1300,7 @@
   }
 
   // =========================================================================
-  // EDIÇÃO INSTANTÂNEA DE LOCALIZAÇÃO (SEM TELA DE CARREGAMENTO TRAVANDO)
+  // EDIÇÃO INSTANTÂNEA DE LOCALIZAÇÃO
   // =========================================================================
   function abrirModalEditarLocal(item, card) {
     itemParaEditarLocal = item;
@@ -876,7 +1331,6 @@
       return;
     }
 
-    // 1. ATUALIZA NA HORA (0ms de espera para o usuário!)
     item.localizacao = locFormatada;
     item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
     const localSpan = card.querySelector('.local-text');
@@ -884,7 +1338,6 @@
     saveLocalCache();
     showToast(`📍 Salvando localização ${locFormatada}...`, 2200);
 
-    // 2. SINCRONIZA NA PLANILHA EM SEGUNDO PLANO
     try {
       const res = await fetch(CONFIG.API_URL, {
         method: 'POST',
@@ -901,7 +1354,6 @@
         throw new Error(result.detalhe || JSON.stringify(result));
       }
     } catch (err) {
-      // Reverte automaticamente em caso de erro de rede
       item.localizacao = locAnterior;
       item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
       if (localSpan) localSpan.textContent = locAnterior;
@@ -1013,10 +1465,10 @@
       localizacao,
       foto: fotoEnviar || '',
       foto2: '',
+      fds: '',
       searchIndex: normalizeString(`${codigo} ${descricao} ${familia} ${localizacao}`)
     };
 
-    // Fecha o modal e mostra o novo card imediatamente (Otimista)
     document.getElementById('addItemModal').classList.remove('active');
     resetNewItemPhoto();
 
@@ -1052,7 +1504,6 @@
         throw new Error(result.detalhe || JSON.stringify(result));
       }
     } catch (err) {
-      // Remove o card otimista caso o servidor recuse ou falhe a rede
       state.allItems = state.allItems.filter(i => i.codigo !== codigo);
       extractFamiliesAndUnits();
       renderCategories();
@@ -1096,6 +1547,63 @@
       e.preventDefault();
       const val = document.getElementById('editLocationInput').value;
       salvarNovaLocalizacao(val);
+    });
+
+    // Modal Editar Família
+    document.getElementById('btnCancelFamily').addEventListener('click', () => {
+      document.getElementById('editFamilyModal').classList.remove('active');
+      itemParaEditarFamilia = null;
+      cardParaEditarFamilia = null;
+    });
+    document.getElementById('editFamilyForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('editFamilySelect').value;
+      salvarNovaFamilia(val);
+    });
+
+    // Modal Editar Unidade de Medida
+    document.getElementById('btnCancelUnit').addEventListener('click', () => {
+      document.getElementById('editUnitModal').classList.remove('active');
+      itemParaEditarUnidade = null;
+      cardParaEditarUnidade = null;
+    });
+    document.getElementById('editUnitForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('editUnitSelect').value;
+      salvarNovaUnidade(val);
+    });
+
+    // Modal Confirmar Exclusão de Item
+    document.getElementById('btnConfirmDeleteItem').addEventListener('click', executarExclusaoItem);
+    document.getElementById('btnCancelDeleteItem').addEventListener('click', () => {
+      document.getElementById('deleteItemModal').classList.remove('active');
+      itemParaExcluirDefinitivo = null;
+    });
+
+    // Modal Gerenciar FDS (Abrir / Alterar / Excluir PDF)
+    document.getElementById('btnOpenFdsPdf').addEventListener('click', () => {
+      if (itemFdsAtual && itemFdsAtual.fds) {
+        window.open(itemFdsAtual.fds, '_blank', 'noopener,noreferrer');
+      }
+      document.getElementById('fdsActionModal').classList.remove('active');
+      itemFdsAtual = null;
+      cardFdsAtual = null;
+    });
+    document.getElementById('btnReplaceFdsPdf').addEventListener('click', () => {
+      const targetItem = itemFdsAtual;
+      const targetCard = cardFdsAtual;
+      document.getElementById('fdsActionModal').classList.remove('active');
+      itemFdsAtual = null;
+      cardFdsAtual = null;
+      if (targetItem && targetCard) {
+        selecionarEEnviarFds(targetItem, targetCard);
+      }
+    });
+    document.getElementById('btnDeleteFdsPdf').addEventListener('click', excluirFdsAtual);
+    document.getElementById('btnCancelFdsModal').addEventListener('click', () => {
+      document.getElementById('fdsActionModal').classList.remove('active');
+      itemFdsAtual = null;
+      cardFdsAtual = null;
     });
 
     // Modal Ajuda Instalação

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Catálogo de Estoque - Almoxarifado Cilex</title>
-    <meta name="description" content="Sistema corporativo de consulta de catálogo de estoque com busca inteligente, filtros por família e gestão visual." />
+    <meta name="description" content="Sistema corporativo de consulta de catálogo de estoque com busca inteligente, filtros por família, FDS e gestão visual." />
     <link rel="stylesheet" href="style.css" />
     <link rel="manifest" href="manifest.json" />
     <meta name="theme-color" content="#2563eb" />
@@ -135,7 +135,7 @@
       <div class="cloud-upload-card" style="padding: 24px; text-align: left;">
         <h3 class="cloud-upload-title" style="text-align: center; margin-bottom: 6px;">🔐 Acesso Almoxarifado</h3>
         <p style="color: var(--text-secondary); font-size: 0.85rem; text-align: center; margin-bottom: 18px;">
-          Faça login para cadastrar itens, gerenciar fotos e editar localizações.
+          Faça login para cadastrar ou excluir itens, gerenciar fotos, FDS, famílias, unidades e localizações.
         </p>
         <form id="loginForm" style="display: flex; flex-direction: column; gap: 12px;">
           <div>
@@ -301,6 +301,73 @@
           <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 4px;">
             <button type="submit" id="btnSubmitNewItem" class="whatsapp-action-btn" style="width: 100%;">✅ Salvar Novo Item</button>
             <button type="button" id="btnCancelAddItem" class="btn-modal-cancel">Cancelar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL 7: GERENCIAR FDS (PDF) - SOMENTE LOGADO QUANDO JÁ TEM PDF -->
+    <div id="fdsActionModal" class="cloud-upload-overlay">
+      <div class="cloud-upload-card" style="padding: 24px;">
+        <div style="font-size: 2.5rem; margin-bottom: 8px;">📄</div>
+        <h3 class="cloud-upload-title">Ficha com Dados de Segurança (FDS)</h3>
+        <p id="fdsModalItemInfo" style="color: var(--text-secondary); margin-bottom: 18px; font-size: 0.85rem;"></p>
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <button type="button" id="btnOpenFdsPdf" class="btn-fds-open">📄 Abrir PDF</button>
+          <button type="button" id="btnReplaceFdsPdf" class="btn-alterar-azul">🔄 Alterar PDF</button>
+          <button type="button" id="btnDeleteFdsPdf" class="btn-excluir">🗑️ Excluir PDF</button>
+          <button type="button" id="btnCancelFdsModal" class="btn-modal-cancel">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 8: ALTERAR FAMÍLIA (SOMENTE LOGADO) -->
+    <div id="editFamilyModal" class="cloud-upload-overlay">
+      <div class="cloud-upload-card" style="padding: 24px; text-align: left;">
+        <h3 class="cloud-upload-title" style="text-align: center; margin-bottom: 6px;">🏷️ Alterar Família</h3>
+        <p id="editFamilyItemInfo" style="color: var(--text-secondary); font-size: 0.82rem; text-align: center; margin-bottom: 16px;"></p>
+        <form id="editFamilyForm" style="display: flex; flex-direction: column; gap: 12px;">
+          <div>
+            <label class="modal-label" for="editFamilySelect">Selecione a nova família</label>
+            <select id="editFamilySelect" class="modal-input modal-select" required></select>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
+            <button type="submit" class="btn-alterar-azul">Salvar Família</button>
+            <button type="button" id="btnCancelFamily" class="btn-modal-cancel">Cancelar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+        <!-- MODAL 9: CONFIRMAR EXCLUSÃO DE ITEM (SOMENTE LOGADO) -->
+    <div id="deleteItemModal" class="cloud-upload-overlay">
+      <div class="cloud-upload-card" style="padding: 24px;">
+        <div style="font-size: 2.5rem; margin-bottom: 8px;">⚠️</div>
+        <h3 class="cloud-upload-title">Excluir Item do Catálogo</h3>
+        <p id="deleteItemDesc" style="color: var(--text-secondary); margin-bottom: 12px; font-size: 0.88rem;"></p>
+        <p style="color: #ef4444; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 8px; padding: 8px 10px; font-size: 0.78rem; font-weight: 700; margin-bottom: 18px;">
+          Esta ação remove o item permanentemente da planilha, junto com suas fotos e FDS cadastradas.
+        </p>
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <button type="button" id="btnConfirmDeleteItem" class="btn-excluir">🗑️ Sim, Excluir Item</button>
+          <button type="button" id="btnCancelDeleteItem" class="btn-modal-cancel">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 10: ALTERAR UNIDADE DE MEDIDA (SOMENTE LOGADO) -->
+    <div id="editUnitModal" class="cloud-upload-overlay">
+      <div class="cloud-upload-card" style="padding: 24px; text-align: left;">
+        <h3 class="cloud-upload-title" style="text-align: center; margin-bottom: 6px;">📏 Alterar Unidade de Medida</h3>
+        <p id="editUnitItemInfo" style="color: var(--text-secondary); font-size: 0.82rem; text-align: center; margin-bottom: 16px;"></p>
+        <form id="editUnitForm" style="display: flex; flex-direction: column; gap: 12px;">
+          <div>
+            <label class="modal-label" for="editUnitSelect">Selecione a nova unidade de medida</label>
+            <select id="editUnitSelect" class="modal-input modal-select" required></select>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
+            <button type="submit" class="btn-alterar-azul">Salvar Unidade</button>
+            <button type="button" id="btnCancelUnit" class="btn-modal-cancel">Cancelar</button>
           </div>
         </form>
       </div>
