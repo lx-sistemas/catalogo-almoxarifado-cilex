@@ -14,6 +14,7 @@
     INV_BASE_CACHE_KEY: 'catalogo_inventario_base_saldo_v2',
     INV_CACHE_KEY: 'catalogo_inventario_lancamentos_v1',
     INV_REGISTRO_KEY: 'catalogo_inventario_registro_v1',
+    INV_POLL_MS: 3000,
     THEME_STORAGE_KEY: 'catalogo_estoque_theme',
     SCROLL_STEP: 260
   };
@@ -39,7 +40,9 @@
     invPanelLimit: 300,
     invPanelSearch: '',
     invSortCol: 'difValor',
-    invSortDir: 'asc' // menores/piores faltas primeiro ou alternável
+    invSortDir: 'asc',
+    invRev: '',
+    invLastSyncText: ''
   };
 
   let acaoDeCameraPendente = null;
@@ -58,6 +61,10 @@
   let novaFotoBase64 = '';
   let lastCollectorScanTs = 0;
   let lastInvScanTs = 0;
+  let invPollTimer = null;
+  let invSyncInFlight = false;
+  const pendingInvAdds = new Map();
+  const pendingInvDeletes = new Set();
 
   const DOM = {
     html: document.documentElement,
@@ -448,9 +455,13 @@
             state.saldoItemsRaw = payload.itensSaldo;
             saveInventoryBaseCache();
           }
+          if (payload.invRev) {
+            state.invRev = String(payload.invRev);
+          }
           if (Array.isArray(payload.lancamentos)) {
-            state.invLancamentos = payload.lancamentos.map(normalizeLancamento);
+            state.invLancamentos = mergeServerLancamentos(payload.lancamentos.map(normalizeLancamento));
             saveInventoryCache();
+            updateLiveSyncBadge();
           }
         }
         if (itemsArr && itemsArr.length) {
@@ -1828,6 +1839,140 @@
     }
   }
 
+  // =========================================================================
+  // SINCRONIZAÇÃO EM TEMPO REAL DO INVENTÁRIO ENTRE TODOS OS APARELHOS (3s)
+  // =========================================================================
+  function mergeServerLancamentos(serverList) {
+    const filtered = serverList.filter(l => !pendingInvDeletes.has(l.id));
+    const existingIds = new Set(filtered.map(l => l.id));
+    const extras = [];
+    pendingInvAdds.forEach((item, id) => {
+      if (!existingIds.has(id) && !pendingInvDeletes.has(id)) {
+        extras.push(item);
+      }
+    });
+    return extras.length > 0 ? extras.concat(filtered) : filtered;
+  }
+
+  function getLancamentosSignature(list) {
+    if (!Array.isArray(list) || list.length === 0) return '0';
+    return list.map(l => `${l.id}:${l.contagem}:${l.quantidade}`).join('|');
+  }
+
+  function updateLiveSyncBadge(status = 'ok') {
+    const btn = document.getElementById('btn-inv-live-sync');
+    if (!btn) return;
+    if (status === 'syncing') {
+      btn.textContent = '🔄 Sincronizando...';
+      return;
+    }
+    if (status === 'error') {
+      btn.textContent = '🟡 Reconectando...';
+      return;
+    }
+    const hora = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    state.invLastSyncText = hora;
+    btn.textContent = `🟢 Ao vivo • ${hora}`;
+  }
+
+  async function syncInventoryOnly(forceSheet = false) {
+    if (!state.isAuthenticated) return;
+    if (invSyncInFlight) return;
+    if (!forceSheet && document.visibilityState === 'hidden') return;
+
+    invSyncInFlight = true;
+    if (forceSheet) updateLiveSyncBadge('syncing');
+
+    try {
+      const revParam = (!forceSheet && state.invRev) ? `&rev=${encodeURIComponent(state.invRev)}` : '';
+      const forceParam = forceSheet ? '&force=1' : '';
+      const res = await fetch(
+        `${CONFIG.API_URL}?modo=inventario${revParam}${forceParam}&t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+
+      const data = await res.json();
+      if (!data || data.status === 'erro') {
+        throw new Error(data?.mensagem || 'Erro ao sincronizar inventário');
+      }
+
+      if (data.rev) {
+        state.invRev = String(data.rev);
+      }
+
+      if (!data.unchanged && Array.isArray(data.lancamentos)) {
+        const prevSig = getLancamentosSignature(state.invLancamentos);
+        const prevCount = state.invLancamentos.length;
+        const merged = mergeServerLancamentos(data.lancamentos.map(normalizeLancamento));
+        const newSig = getLancamentosSignature(merged);
+
+        if (prevSig !== newSig) {
+          state.invLancamentos = merged;
+          rebuildInventoryItems();
+          saveInventoryCache();
+
+          if (state.activeView === 'inventory') {
+            renderRecentLancamentos();
+            updateInvItemPreview(false);
+            if (state.invSubView === 'panel') {
+              renderInventoryPanel();
+            }
+          } else if (state.activeView === 'collector') {
+            updateCollectorPreview(false);
+          }
+
+          const diff = merged.length - prevCount;
+          if (!forceSheet && diff > 0) {
+            showToast(`🔄 +${diff} ${diff === 1 ? 'novo lançamento recebido' : 'novos lançamentos recebidos'}!`, 2200);
+          }
+        }
+      }
+
+      updateLiveSyncBadge('ok');
+      if (forceSheet) {
+        showToast('✅ Inventário sincronizado agora!', 1800);
+      }
+    } catch (err) {
+      updateLiveSyncBadge('error');
+    } finally {
+      invSyncInFlight = false;
+    }
+  }
+
+  function startInventoryPolling() {
+    stopInventoryPolling();
+    if (!state.isAuthenticated) return;
+    syncInventoryOnly(false);
+    invPollTimer = setInterval(() => {
+      if (state.activeView === 'inventory' || state.activeView === 'collector') {
+        syncInventoryOnly(false);
+      } else {
+        stopInventoryPolling();
+      }
+    }, CONFIG.INV_POLL_MS);
+  }
+
+  function stopInventoryPolling() {
+    if (invPollTimer) {
+      clearInterval(invPollTimer);
+      invPollTimer = null;
+    }
+  }
+
+  function ensureLiveSyncButton() {
+    const tools = document.querySelector('.inv-top-tools');
+    if (!tools || document.getElementById('btn-inv-live-sync')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-inv-live-sync';
+    btn.className = 'inv-tool-btn';
+    btn.title = 'Atualização automática a cada 3 segundos (clique para sincronizar na hora)';
+    btn.textContent = '🟢 Ao vivo';
+    btn.addEventListener('click', () => syncInventoryOnly(true));
+    tools.insertBefore(btn, tools.firstChild);
+  }
+
   function switchMainView(viewName) {
     if ((viewName === 'inventory' || viewName === 'collector') && !state.isAuthenticated) {
       showToast('🔒 Faça login para acessar o Inventário / Coletor.');
@@ -1856,7 +2001,9 @@
     }
 
     if (isInv) {
+      ensureLiveSyncButton();
       renderInventoryAll();
+      startInventoryPolling();
       if (state.invSubView === 'entry') {
         const regInput = document.getElementById('inv-registro');
         const codeInput = document.getElementById('inv-item-code');
@@ -1870,12 +2017,15 @@
       if (savedReg) syncRegistroInputs(savedReg);
       setInvSelectedCount(state.invSelectedCount);
       updateCollectorPreview(false);
+      startInventoryPolling();
       const colReg = document.getElementById('col-registro');
       const colCode = document.getElementById('col-item-code');
       setTimeout(() => {
         if (colReg && !colReg.value.trim()) colReg.focus();
         else if (colCode) colCode.focus();
       }, 80);
+    } else {
+      stopInventoryPolling();
     }
   }
 
@@ -1899,6 +2049,7 @@
       }, 60);
     } else {
       renderInventoryPanel();
+      syncInventoryOnly(false);
     }
   }
 
@@ -2086,6 +2237,7 @@
     };
 
     // 1. ATUALIZA NA HORA NA TELA (FLUXO ULTRA-RÁPIDO PARA COLETOR)
+    pendingInvAdds.set(lancamento.id, lancamento);
     state.invLancamentos.unshift(lancamento);
     rebuildInventoryItems();
     saveInventoryCache();
@@ -2110,8 +2262,14 @@
       if (!res.ok || (result.status !== 'sucesso' && result.result !== 'sucesso')) {
         throw new Error(result.detalhe || JSON.stringify(result));
       }
+      pendingInvAdds.delete(lancamento.id);
+      if (result.rev && result.prevRev && state.invRev === result.prevRev) {
+        state.invRev = String(result.rev);
+      } else {
+        syncInventoryOnly(false);
+      }
     } catch (err) {
-      // Reverte se falhar
+      pendingInvAdds.delete(lancamento.id);
       state.invLancamentos = state.invLancamentos.filter(l => l.id !== lancamento.id);
       saveInventoryCache();
       renderRecentLancamentos();
@@ -2169,6 +2327,8 @@
       return;
     }
 
+    pendingInvDeletes.add(alvo.id);
+    pendingInvAdds.delete(alvo.id);
     state.invLancamentos.splice(idx, 1);
     saveInventoryCache();
     renderRecentLancamentos();
@@ -2187,11 +2347,18 @@
       });
       const result = await res.json();
       if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        pendingInvDeletes.delete(alvo.id);
+        if (result.rev && result.prevRev && state.invRev === result.prevRev) {
+          state.invRev = String(result.rev);
+        } else {
+          syncInventoryOnly(false);
+        }
         showToast('✅ Lançamento removido!');
       } else {
         throw new Error(result.detalhe || JSON.stringify(result));
       }
     } catch (err) {
+      pendingInvDeletes.delete(alvo.id);
       state.invLancamentos.splice(idx, 0, alvo);
       saveInventoryCache();
       renderRecentLancamentos();
@@ -2230,6 +2397,9 @@
       });
       const result = await res.json();
       if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        pendingInvAdds.clear();
+        pendingInvDeletes.clear();
+        if (result.rev) state.invRev = String(result.rev);
         showToast('✅ Inventário zerado! Pronto para nova contagem.');
       } else {
         throw new Error(result.detalhe || JSON.stringify(result));
@@ -2664,6 +2834,7 @@
     };
 
     // 1. Atualiza imediatamente na tela e volta o foco para bipar a próxima etiqueta
+    pendingInvAdds.set(lancamento.id, lancamento);
     state.invLancamentos.unshift(lancamento);
     rebuildInventoryItems();
     saveInventoryCache();
@@ -2688,7 +2859,14 @@
       if (!res.ok || (result.status !== 'sucesso' && result.result !== 'sucesso')) {
         throw new Error(result.detalhe || JSON.stringify(result));
       }
+      pendingInvAdds.delete(lancamento.id);
+      if (result.rev && result.prevRev && state.invRev === result.prevRev) {
+        state.invRev = String(result.rev);
+      } else {
+        syncInventoryOnly(false);
+      }
     } catch (err) {
+      pendingInvAdds.delete(lancamento.id);
       state.invLancamentos = state.invLancamentos.filter(l => l.id !== lancamento.id);
       saveInventoryCache();
       renderRecentLancamentos();
@@ -3115,6 +3293,20 @@
       }
     });
     document.getElementById('btnRemoveNewItemPhoto').addEventListener('click', resetNewItemPhoto);
+
+    ensureLiveSyncButton();
+
+    // Ao voltar para a aba ou desbloquear a tela do coletor/PC, sincroniza imediatamente
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && (state.activeView === 'inventory' || state.activeView === 'collector')) {
+        syncInventoryOnly(false);
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (state.activeView === 'inventory' || state.activeView === 'collector') {
+        syncInventoryOnly(false);
+      }
+    });
 
     initPwaInstall();
     initAuth();
