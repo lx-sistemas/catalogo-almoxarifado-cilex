@@ -118,6 +118,17 @@
               </svg>
               <span>Painel de Controle</span>
             </button>
+            <button type="button" id="btn-inv-open-collector" class="inv-tab-btn inv-tab-collector" title="Abrir tela fixa compacta para coletor Zebra">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+                <line x1="9" y1="6" x2="15" y2="6"></line>
+                <line x1="9" y1="10" x2="15" y2="10"></line>
+                <line x1="9" y1="14" x2="11" y2="14"></line>
+                <line x1="13" y1="14" x2="15" y2="14"></line>
+                <line x1="9" y1="18" x2="15" y2="18"></line>
+              </svg>
+              <span>Coletor</span>
+            </button>
           </div>
 
           <div class="inv-top-tools">
@@ -350,6 +361,105 @@
           </div>
         </div>
       </section>
+
+      <!-- VISÃO 3: MODO COLETOR (TELA FIXA COMPACTA PARA TELA 4,5" ZEBRA) -->
+      <section id="collector-view" class="collector-view" style="display: none;" aria-label="Modo Coletor de Inventário">
+        <div class="col-shell">
+          <!-- Barra Topo Ultra-Compacta: Identificação + Registro Salvo + Sair -->
+          <div class="col-topbar">
+            <div class="col-brand-chip">📟 COLETOR</div>
+            <div class="col-reg-inline">
+              <label for="col-registro" class="col-reg-label">REG:</label>
+              <input
+                type="text"
+                id="col-registro"
+                class="col-reg-input"
+                placeholder="Operador"
+                autocomplete="off"
+                required
+              >
+            </div>
+            <button type="button" id="btn-col-exit" class="col-exit-btn" title="Sair do modo coletor">✕</button>
+          </div>
+
+          <form id="colEntryForm" class="col-form" autocomplete="off">
+            <!-- Linha 1: Contagem 1 / 2 / 3 -->
+            <div class="col-count-selector" role="radiogroup" aria-label="Contagem ativa no coletor">
+              <button type="button" class="col-count-pill active" data-count="1">Conta 1</button>
+              <button type="button" class="col-count-pill" data-count="2">Conta 2</button>
+              <button type="button" class="col-count-pill" data-count="3">Conta 3</button>
+            </div>
+
+            <!-- Linha 2: Item (Bipar ou Digitar 12 dígitos) -->
+            <div class="col-field">
+              <div class="col-label-row">
+                <label class="col-label" for="col-item-code">ITEM (BIPAR / 12 DÍGITOS)</label>
+                <span id="col-code-counter" class="col-counter">0/12</span>
+              </div>
+              <div class="col-scan-wrap">
+                <span class="col-scan-icon">║█║</span>
+                <input
+                  type="text"
+                  id="col-item-code"
+                  class="col-input col-scan-input"
+                  inputmode="numeric"
+                  maxlength="12"
+                  placeholder="Bipe o código..."
+                  required
+                >
+                <button type="button" id="btn-col-clear-code" class="col-clear-x" style="display: none;" title="Limpar código">✕</button>
+              </div>
+            </div>
+
+            <!-- Linha 3: Status / Resumo do Item Bipado (altura fixa enxuta) -->
+            <div id="col-status-box" class="col-status-box is-idle">
+              <div id="col-status-line1" class="col-status-line1">Aguardando bipagem...</div>
+              <div id="col-status-line2" class="col-status-line2">Bipe a etiqueta para carregar o item</div>
+            </div>
+
+            <!-- Linha 4: Depósito (AM) + Localização lado a lado -->
+            <div class="col-row-deploc">
+              <div class="col-field">
+                <label class="col-label" for="col-deposito">DEPÓSITO</label>
+                <input type="text" id="col-deposito" class="col-input col-readonly" value="AM" readonly>
+              </div>
+              <div class="col-field">
+                <label class="col-label" for="col-localizacao">LOCALIZAÇÃO</label>
+                <input type="text" id="col-localizacao" class="col-input" placeholder="Automático">
+              </div>
+            </div>
+
+            <!-- Linha 5: Quantidade -->
+            <div class="col-field">
+              <div class="col-label-row">
+                <label class="col-label" for="col-qtd">QUANTIDADE CONTADA</label>
+                <span id="col-qtd-hint" class="col-hint-inline">Soma automático na mesma conta</span>
+              </div>
+              <input
+                type="text"
+                id="col-qtd"
+                class="col-input col-qtd-input"
+                inputmode="decimal"
+                placeholder="0"
+                required
+              >
+            </div>
+
+            <!-- Linha 6: Confirmar OK / Limpar -->
+            <div class="col-actions">
+              <button type="submit" id="btn-col-submit" class="col-btn-ok">✅ OK</button>
+              <button type="button" id="btn-col-reset" class="col-btn-clear">Limpar</button>
+            </div>
+          </form>
+
+          <!-- Rodapé Navegação por Gesto / Toque -->
+          <div class="col-swipe-footer">
+            <button type="button" id="btn-col-go-panel" class="col-nav-link">◀ Painel</button>
+            <span class="col-swipe-hint">⇄ Deslize p/ mudar tela</span>
+            <button type="button" id="btn-col-go-home" class="col-nav-link">Início ▶</button>
+          </div>
+        </div>
+      </section>
     </main>
 
     <!-- DOCK DE NAVEGAÇÃO INFERIOR FLUTUANTE (SOMENTE PARA USUÁRIOS LOGADOS) -->
@@ -375,6 +485,15 @@
           <path d="M9 14l2 2 4-4"></path>
         </svg>
         <span>Inventário</span>
+      </button>
+      <button type="button" id="nav-btn-collector" class="dock-btn dock-btn-collector" title="Modo Coletor (Tela fixa compacta)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+          <line x1="9" y1="7" x2="15" y2="7"></line>
+          <line x1="9" y1="12" x2="15" y2="12"></line>
+          <line x1="9" y1="17" x2="15" y2="17"></line>
+        </svg>
+        <span>Coletor</span>
       </button>
     </nav>
 
