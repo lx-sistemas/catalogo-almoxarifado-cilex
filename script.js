@@ -10,7 +10,9 @@
     MAX_IMAGE_DIMENSION: 1080,
     IMAGE_JPEG_QUALITY: 0.78,
     MAX_PDF_BYTES: 12 * 1024 * 1024, // 12 MB
-    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v33',
+    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v34',
+    INV_CACHE_KEY: 'catalogo_inventario_lancamentos_v1',
+    INV_REGISTRO_KEY: 'catalogo_inventario_registro_v1',
     THEME_STORAGE_KEY: 'catalogo_estoque_theme',
     SCROLL_STEP: 260
   };
@@ -25,7 +27,15 @@
     searchQuery: '',
     currentTheme: 'light',
     isLoading: false,
-    isAuthenticated: localStorage.getItem(CONFIG.AUTH_STORAGE_KEY) === 'true'
+    isAuthenticated: localStorage.getItem(CONFIG.AUTH_STORAGE_KEY) === 'true',
+    activeView: 'catalog', // 'catalog' | 'inventory'
+    invSubView: 'entry',   // 'entry' | 'panel'
+    invSelectedCount: 1,
+    invLancamentos: [],
+    invPanelFilter: 'CONTADOS',
+    invPanelSearch: '',
+    invSortCol: 'difValor',
+    invSortDir: 'asc' // menores/piores faltas primeiro ou alternável
   };
 
   let acaoDeCameraPendente = null;
@@ -50,7 +60,12 @@
     btnSyncApi: document.getElementById('btn-sync-api'),
     btnAuthToggle: document.getElementById('btn-auth-toggle'),
     btnInstallApp: document.getElementById('btn-install-app'),
-    btnFabAddItem: document.getElementById('btn-fab-add-item'),
+    bottomNavDock: document.getElementById('bottom-nav-dock'),
+    navBtnHome: document.getElementById('nav-btn-home'),
+    navBtnAdd: document.getElementById('nav-btn-add'),
+    navBtnInventory: document.getElementById('nav-btn-inventory'),
+    catalogView: document.getElementById('catalog-view'),
+    inventoryView: document.getElementById('inventory-view'),
     themeToggleBtn: document.getElementById('theme-toggle-btn'),
     themeIcon: document.getElementById('theme-icon'),
     itemsCounter: document.getElementById('items-counter'),
@@ -120,6 +135,30 @@
     return val.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
   }
 
+  function formatCurrencyBR(val) {
+    if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+    const abs = Math.abs(val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (val > 0) return `+R$ ${abs}`;
+    if (val < 0) return `-R$ ${abs}`;
+    return `R$ ${abs}`;
+  }
+
+  function formatDiffQtyBR(val) {
+    if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+    const abs = Math.abs(val).toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+    if (val > 0) return `+${abs}`;
+    if (val < 0) return `-${abs}`;
+    return '0';
+  }
+
+  function saveInventoryCache() {
+    try {
+      localStorage.setItem(CONFIG.INV_CACHE_KEY, JSON.stringify(state.invLancamentos));
+    } catch (e) {
+      console.warn('Não foi possível salvar cache do inventário:', e);
+    }
+  }
+
   function saveLocalCache() {
     try {
       const rawToSave = state.allItems.map(i => ({
@@ -131,7 +170,8 @@
         foto: (i.foto && i.foto.startsWith('data:')) ? '' : i.foto,
         foto2: (i.foto2 && i.foto2.startsWith('data:')) ? '' : i.foto2,
         fds: i.fds || '',
-        saldo: i.saldo !== undefined ? i.saldo : null
+        saldo: i.saldo !== undefined ? i.saldo : null,
+        valor: i.valor !== undefined ? i.valor : null
       }));
       localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(rawToSave));
     } catch (e) {
@@ -234,8 +274,11 @@
         DOM.btnAuthToggle.title = 'Fazer login para cadastrar itens, editar fotos, FDS, famílias e localizações';
       }
     }
-    if (DOM.btnFabAddItem) {
-      DOM.btnFabAddItem.style.display = state.isAuthenticated ? 'inline-flex' : 'none';
+    if (DOM.bottomNavDock) {
+      DOM.bottomNavDock.style.display = state.isAuthenticated ? 'inline-flex' : 'none';
+    }
+    if (!state.isAuthenticated && state.activeView !== 'catalog') {
+      switchMainView('catalog');
     }
   }
 
@@ -349,6 +392,14 @@
     let hasCache = false;
     if (!forceRefresh) {
       try {
+        const cachedInv = localStorage.getItem(CONFIG.INV_CACHE_KEY);
+        if (cachedInv) {
+          const parsedInv = JSON.parse(cachedInv);
+          if (Array.isArray(parsedInv)) state.invLancamentos = parsedInv;
+        }
+      } catch (e) {}
+
+      try {
         const cached = localStorage.getItem(CONFIG.STORAGE_CACHE_KEY);
         if (cached) {
           processRawItems(JSON.parse(cached));
@@ -361,12 +412,25 @@
 
     try {
       const nocacheParam = forceRefresh ? '&nocache=1' : '';
-      const res = await fetch(`${CONFIG.API_URL}?t=${Date.now()}${nocacheParam}`, { cache: 'no-store' });
+      const res = await fetch(`${CONFIG.API_URL}?modo=completo&t=${Date.now()}${nocacheParam}`, { cache: 'no-store' });
       if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length) {
-          localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(data));
-          processRawItems(data);
+        const payload = await res.json();
+        let itemsArr = null;
+        if (Array.isArray(payload)) {
+          itemsArr = payload;
+        } else if (payload && Array.isArray(payload.itens)) {
+          itemsArr = payload.itens;
+          if (Array.isArray(payload.lancamentos)) {
+            state.invLancamentos = payload.lancamentos.map(normalizeLancamento);
+            saveInventoryCache();
+          }
+        }
+        if (itemsArr && itemsArr.length) {
+          localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(itemsArr));
+          processRawItems(itemsArr);
+        }
+        if (state.activeView === 'inventory') {
+          renderInventoryAll();
         }
       }
     } catch (e) {
@@ -394,6 +458,7 @@
       foto2: String(i.foto2 || '').trim(),
       fds: String(i.fds || '').trim(),
       saldo: parseSaldoValue(i.saldo),
+      valor: parseSaldoValue(i.valor),
       searchIndex: normalizeString(`${i.codigo} ${i.descricao} ${i.familia} ${i.localizacao}`)
     })).filter(i => i.codigo || i.descricao);
 
@@ -1497,6 +1562,7 @@
       foto2: '',
       fds: '',
       saldo: null,
+      valor: null,
       searchIndex: normalizeString(`${codigo} ${descricao} ${familia} ${localizacao}`)
     };
 
@@ -1542,6 +1608,675 @@
       saveLocalCache();
       alert('Erro ao cadastrar novo item: ' + err.message);
     }
+  }
+
+  // =========================================================================
+  // MÓDULO DE INVENTÁRIO FÍSICO (BIPAGEM COLETOR + PAINEL DE CONTROLE)
+  // =========================================================================
+  function normalizeLancamento(l) {
+    return {
+      id: String(l.id || ''),
+      dataHora: String(l.dataHora || ''),
+      registro: String(l.registro || '').trim(),
+      codigo: String(l.codigo || l.item || '').trim(),
+      descricao: String(l.descricao || '').trim(),
+      deposito: String(l.deposito || 'AM').trim() || 'AM',
+      localizacao: String(l.localizacao || '-').trim() || '-',
+      contagem: parseInt(l.contagem || 1, 10) || 1,
+      quantidade: parseSaldoValue(l.quantidade) ?? 0
+    };
+  }
+
+  function findItemByCode(codigo) {
+    return state.allItems.find(i => i.codigo === codigo) || null;
+  }
+
+  function getItemCountsMap() {
+    // Soma todos os lançamentos por item e por contagem (1, 2 e 3)
+    const map = new Map();
+    for (let i = 0; i < state.invLancamentos.length; i++) {
+      const l = state.invLancamentos[i];
+      if (!l.codigo) continue;
+      let entry = map.get(l.codigo);
+      if (!entry) {
+        entry = { c1: null, c2: null, c3: null, totalLancamentos: 0 };
+        map.set(l.codigo, entry);
+      }
+      const qty = Number.isFinite(l.quantidade) ? l.quantidade : 0;
+      if (l.contagem === 1) entry.c1 = Math.round(((entry.c1 ?? 0) + qty) * 10000) / 10000;
+      else if (l.contagem === 2) entry.c2 = Math.round(((entry.c2 ?? 0) + qty) * 10000) / 10000;
+      else if (l.contagem === 3) entry.c3 = Math.round(((entry.c3 ?? 0) + qty) * 10000) / 10000;
+      entry.totalLancamentos++;
+    }
+    return map;
+  }
+
+  function getContagemEfetiva(entry) {
+    if (!entry) return null;
+    if (entry.c3 !== null) return entry.c3;
+    if (entry.c2 !== null) return entry.c2;
+    if (entry.c1 !== null) return entry.c1;
+    return null;
+  }
+
+  function switchMainView(viewName) {
+    if (viewName === 'inventory' && !state.isAuthenticated) {
+      showToast('🔒 Faça login para acessar o Inventário.');
+      return;
+    }
+
+    state.activeView = viewName;
+    const isInv = viewName === 'inventory';
+
+    document.body.classList.toggle('view-inventario', isInv);
+    document.body.classList.remove('scrolled-down');
+
+    if (DOM.catalogView) DOM.catalogView.style.display = isInv ? 'none' : 'block';
+    if (DOM.inventoryView) DOM.inventoryView.style.display = isInv ? 'flex' : 'none';
+
+    if (DOM.navBtnHome) DOM.navBtnHome.classList.toggle('active', !isInv);
+    if (DOM.navBtnInventory) DOM.navBtnInventory.classList.toggle('active', isInv);
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (isInv) {
+      renderInventoryAll();
+      if (state.invSubView === 'entry') {
+        const regInput = document.getElementById('inv-registro');
+        const codeInput = document.getElementById('inv-item-code');
+        setTimeout(() => {
+          if (regInput && !regInput.value.trim()) regInput.focus();
+          else if (codeInput) codeInput.focus();
+        }, 80);
+      }
+    }
+  }
+
+  function switchInventorySubView(subView) {
+    state.invSubView = subView;
+    const isEntry = subView === 'entry';
+
+    document.getElementById('inv-entry-subview').style.display = isEntry ? 'block' : 'none';
+    document.getElementById('inv-panel-subview').style.display = isEntry ? 'none' : 'block';
+    document.getElementById('btn-inv-tab-entry').classList.toggle('active', isEntry);
+    document.getElementById('btn-inv-tab-panel').classList.toggle('active', !isEntry);
+
+    if (isEntry) {
+      renderRecentLancamentos();
+      updateInvItemPreview();
+      setTimeout(() => {
+        const reg = document.getElementById('inv-registro');
+        const cod = document.getElementById('inv-item-code');
+        if (reg && !reg.value.trim()) reg.focus();
+        else if (cod) cod.focus();
+      }, 60);
+    } else {
+      renderInventoryPanel();
+    }
+  }
+
+  function renderInventoryAll() {
+    const dtBadge = document.getElementById('inv-date-badge');
+    if (dtBadge) {
+      dtBadge.textContent = `📅 ${new Date().toLocaleDateString('pt-BR')}`;
+    }
+    renderRecentLancamentos();
+    updateInvItemPreview();
+    if (state.invSubView === 'panel') {
+      renderInventoryPanel();
+    }
+  }
+
+  function setInvSelectedCount(num) {
+    state.invSelectedCount = num;
+    document.querySelectorAll('.inv-count-pill').forEach(btn => {
+      btn.classList.toggle('active', parseInt(btn.dataset.count, 10) === num);
+    });
+    updateInvItemPreview();
+  }
+
+  function updateInvCodeCounter(val) {
+    const counter = document.getElementById('inv-code-counter');
+    if (!counter) return;
+    const len = val.length;
+    counter.textContent = `${len} / 12 dígitos`;
+    counter.classList.remove('valid', 'invalid');
+    if (len === 12) counter.classList.add('valid');
+    else if (len > 0) counter.classList.add('invalid');
+  }
+
+  function updateInvItemPreview(autoFocusQtd = false) {
+    const codeInput = document.getElementById('inv-item-code');
+    const locInput = document.getElementById('inv-localizacao');
+    const depInput = document.getElementById('inv-deposito');
+    const clearBtn = document.getElementById('btn-inv-clear-code');
+    const previewBox = document.getElementById('inv-item-preview');
+    const notFoundBox = document.getElementById('inv-item-notfound');
+
+    if (!codeInput) return;
+
+    const code = codeInput.value.replace(/\D/g, '').slice(0, 12);
+    updateInvCodeCounter(code);
+    if (clearBtn) clearBtn.style.display = code.length > 0 ? 'block' : 'none';
+    if (depInput) depInput.value = 'AM';
+
+    if (code.length < 12) {
+      previewBox.style.display = 'none';
+      notFoundBox.style.display = 'none';
+      if (code.length === 0 && locInput) locInput.value = '';
+      return null;
+    }
+
+    const item = findItemByCode(code);
+    if (!item) {
+      previewBox.style.display = 'none';
+      notFoundBox.style.display = 'block';
+      if (locInput) locInput.value = '';
+      return null;
+    }
+
+    notFoundBox.style.display = 'none';
+    previewBox.style.display = 'flex';
+
+    // Preenche localização automática do item
+    if (locInput) {
+      locInput.value = item.localizacao && item.localizacao !== '-' ? item.localizacao : '';
+    }
+
+    const imgEl = document.getElementById('inv-preview-img');
+    const noImgEl = document.getElementById('inv-preview-noimg');
+    if (item.foto) {
+      imgEl.src = item.foto;
+      imgEl.style.display = 'block';
+      noImgEl.style.display = 'none';
+    } else {
+      imgEl.style.display = 'none';
+      noImgEl.style.display = 'block';
+    }
+
+    document.getElementById('inv-preview-family').textContent = item.familia;
+    document.getElementById('inv-preview-um').textContent = item.unidade;
+    const saldoStr = item.saldo !== null ? formatSaldoBR(item.saldo) : '—';
+    document.getElementById('inv-preview-saldo').textContent = `Sistema: ${saldoStr}`;
+    document.getElementById('inv-preview-desc').textContent = item.descricao;
+
+    const countsMap = getItemCountsMap();
+    const cEntry = countsMap.get(item.codigo);
+    const c1Txt = cEntry && cEntry.c1 !== null ? formatSaldoBR(cEntry.c1) : '—';
+    const c2Txt = cEntry && cEntry.c2 !== null ? formatSaldoBR(cEntry.c2) : '—';
+    const c3Txt = cEntry && cEntry.c3 !== null ? formatSaldoBR(cEntry.c3) : '—';
+    document.getElementById('inv-preview-counts').textContent =
+      `Já bipado → C1: ${c1Txt} | C2: ${c2Txt} | C3: ${c3Txt}`;
+
+    if (autoFocusQtd) {
+      const qtdInput = document.getElementById('inv-qtd');
+      if (qtdInput) {
+        qtdInput.focus();
+        qtdInput.select();
+      }
+    }
+
+    return item;
+  }
+
+  function resetInvEntryFields(focusCode = true) {
+    const codeInput = document.getElementById('inv-item-code');
+    const locInput = document.getElementById('inv-localizacao');
+    const qtdInput = document.getElementById('inv-qtd');
+    if (codeInput) codeInput.value = '';
+    if (locInput) locInput.value = '';
+    if (qtdInput) qtdInput.value = '';
+    updateInvItemPreview(false);
+    if (focusCode && codeInput) {
+      setTimeout(() => codeInput.focus(), 50);
+    }
+  }
+
+  async function submeterLancamentoInventario(e) {
+    e.preventDefault();
+    if (!state.isAuthenticated) return;
+
+    const regInput = document.getElementById('inv-registro');
+    const codeInput = document.getElementById('inv-item-code');
+    const locInput = document.getElementById('inv-localizacao');
+    const qtdInput = document.getElementById('inv-qtd');
+
+    const registro = regInput.value.trim().toUpperCase();
+    const codigo = codeInput.value.replace(/\D/g, '').trim();
+    const localizacao = locInput.value.trim().toUpperCase() || '-';
+    const qtd = parseSaldoValue(qtdInput.value);
+
+    if (!registro) {
+      showToast('⚠️ Informe o campo Registro (Operador).');
+      regInput.focus();
+      return;
+    }
+    if (!/^\d{12}$/.test(codigo)) {
+      showToast('⚠️ O código do item deve ter exatamente 12 números.');
+      codeInput.focus();
+      return;
+    }
+
+    const item = findItemByCode(codigo);
+    if (!item) {
+      showToast('⚠️ Item não encontrado no catálogo.');
+      codeInput.focus();
+      return;
+    }
+
+    if (qtd === null || qtd < 0) {
+      showToast('⚠️ Informe uma quantidade válida (0 ou maior).');
+      qtdInput.focus();
+      return;
+    }
+
+    // Salva o operador para não precisar redigitar nas próximas bipagens
+    localStorage.setItem(CONFIG.INV_REGISTRO_KEY, registro);
+
+    const now = new Date();
+    const dataHora = now.toLocaleString('pt-BR', {
+      day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+
+    const lancamento = {
+      id: `INV-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      dataHora,
+      registro,
+      codigo: item.codigo,
+      descricao: item.descricao,
+      deposito: 'AM',
+      localizacao: localizacao !== '-' ? localizacao : item.localizacao,
+      contagem: state.invSelectedCount,
+      quantidade: Math.round(qtd * 10000) / 10000
+    };
+
+    // 1. ATUALIZA NA HORA NA TELA (FLUXO ULTRA-RÁPIDO PARA COLETOR)
+    state.invLancamentos.unshift(lancamento);
+    saveInventoryCache();
+    renderRecentLancamentos();
+    resetInvEntryFields(true);
+
+    const countsMap = getItemCountsMap();
+    const cEntry = countsMap.get(item.codigo);
+    const acumulado = lancamento.contagem === 1 ? cEntry.c1 : (lancamento.contagem === 2 ? cEntry.c2 : cEntry.c3);
+    showToast(`✅ C${lancamento.contagem} lançada (+${formatSaldoBR(lancamento.quantidade)} | Total: ${formatSaldoBR(acumulado)})`);
+
+    // 2. GRAVA NA ABA "INVENTARIO" DA PLANILHA EM SEGUNDO PLANO
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'lancar_inventario',
+          ...lancamento
+        })
+      });
+      const result = await res.json();
+      if (!res.ok || (result.status !== 'sucesso' && result.result !== 'sucesso')) {
+        throw new Error(result.detalhe || JSON.stringify(result));
+      }
+    } catch (err) {
+      // Reverte se falhar
+      state.invLancamentos = state.invLancamentos.filter(l => l.id !== lancamento.id);
+      saveInventoryCache();
+      renderRecentLancamentos();
+      if (state.invSubView === 'panel') renderInventoryPanel();
+      alert('Erro ao gravar lançamento na planilha: ' + err.message);
+    }
+  }
+
+  function renderRecentLancamentos() {
+    const listEl = document.getElementById('inv-recent-list');
+    const subEl = document.getElementById('inv-recent-subtitle');
+    if (!listEl) return;
+
+    const total = state.invLancamentos.length;
+    if (subEl) {
+      subEl.textContent = total === 1 ? '1 lançamento registrado' : `${total} lançamentos registrados`;
+    }
+
+    if (total === 0) {
+      listEl.innerHTML = `<div class="inv-empty-mini">Nenhum lançamento registrado neste inventário ainda.</div>`;
+      return;
+    }
+
+    const recent = state.invLancamentos.slice(0, 30);
+    listEl.innerHTML = recent.map(l => `
+      <div class="inv-recent-item">
+        <div class="inv-recent-left">
+          <div class="inv-recent-top">
+            <span class="inv-recent-cbadge">C${l.contagem}</span>
+            <span class="inv-recent-code">${escapeHtml(l.codigo)}</span>
+          </div>
+          <div class="inv-recent-desc" title="${escapeHtml(l.descricao)}">${escapeHtml(l.descricao)}</div>
+          <div class="inv-recent-meta">
+            👤 ${escapeHtml(l.registro)} • 📍 ${escapeHtml(l.localizacao)} • ${escapeHtml(l.dataHora)}
+          </div>
+        </div>
+        <div class="inv-recent-right">
+          <span class="inv-recent-qty">+${escapeHtml(formatSaldoBR(l.quantidade))}</span>
+          <button type="button" class="inv-btn-undo" data-id="${escapeHtml(l.id)}" title="Desfazer / Excluir este lançamento">🗑️</button>
+        </div>
+      </div>
+    `).join('');
+
+    listEl.querySelectorAll('.inv-btn-undo').forEach(btn => {
+      btn.addEventListener('click', () => excluirLancamentoInventario(btn.dataset.id));
+    });
+  }
+
+  async function excluirLancamentoInventario(id) {
+    const idx = state.invLancamentos.findIndex(l => l.id === id);
+    if (idx === -1) return;
+    const alvo = state.invLancamentos[idx];
+
+    if (!confirm(`Deseja excluir este lançamento?\nItem: ${alvo.codigo} (C${alvo.contagem}: +${formatSaldoBR(alvo.quantidade)})`)) {
+      return;
+    }
+
+    state.invLancamentos.splice(idx, 1);
+    saveInventoryCache();
+    renderRecentLancamentos();
+    updateInvItemPreview(false);
+    if (state.invSubView === 'panel') renderInventoryPanel();
+    showToast(`🗑️ Removendo lançamento...`, 2200);
+
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'excluir_lancamento_inventario',
+          id: alvo.id,
+          codigo: alvo.codigo
+        })
+      });
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        showToast('✅ Lançamento removido!');
+      } else {
+        throw new Error(result.detalhe || JSON.stringify(result));
+      }
+    } catch (err) {
+      state.invLancamentos.splice(idx, 0, alvo);
+      saveInventoryCache();
+      renderRecentLancamentos();
+      if (state.invSubView === 'panel') renderInventoryPanel();
+      alert('Erro ao remover lançamento da planilha: ' + err.message);
+    }
+  }
+
+  async function limparTodoInventario() {
+    if (state.invLancamentos.length === 0) {
+      showToast('Não há lançamentos de inventário para zerar.');
+      return;
+    }
+    if (!confirm(`ATENÇÃO: Isso vai apagar TODOS os ${state.invLancamentos.length} lançamentos da aba INVENTARIO para iniciar uma nova contagem do zero.\n\nDeseja continuar?`)) {
+      return;
+    }
+    const check = prompt('Digite ZERAR para confirmar a limpeza de todas as contagens:');
+    if (!check || check.trim().toUpperCase() !== 'ZERAR') {
+      showToast('Limpeza cancelada.');
+      return;
+    }
+
+    const backup = [...state.invLancamentos];
+    state.invLancamentos = [];
+    saveInventoryCache();
+    renderInventoryAll();
+    showToast('🧹 Zerando contagens na planilha...', 3000);
+
+    try {
+      const res = await fetch(CONFIG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'limpar_inventario',
+          codigo: '000000000000'
+        })
+      });
+      const result = await res.json();
+      if (res.ok && (result.status === 'sucesso' || result.result === 'sucesso')) {
+        showToast('✅ Inventário zerado! Pronto para nova contagem.');
+      } else {
+        throw new Error(result.detalhe || JSON.stringify(result));
+      }
+    } catch (err) {
+      state.invLancamentos = backup;
+      saveInventoryCache();
+      renderInventoryAll();
+      alert('Erro ao limpar inventário: ' + err.message);
+    }
+  }
+
+  // MONTAGEM DOS DADOS DO PAINEL DE CONTROLE
+  function buildInventoryPanelRows() {
+    const countsMap = getItemCountsMap();
+
+    return state.allItems.map(item => {
+      const cEntry = countsMap.get(item.codigo) || null;
+      const c1 = cEntry ? cEntry.c1 : null;
+      const c2 = cEntry ? cEntry.c2 : null;
+      const c3 = cEntry ? cEntry.c3 : null;
+      const ativa = getContagemEfetiva(cEntry);
+      const saldoSys = item.saldo;
+      const valorUnit = item.valor;
+
+      let difQtd = null;
+      let difValor = null;
+
+      if (ativa !== null) {
+        const baseSys = saldoSys !== null ? saldoSys : 0;
+        difQtd = Math.round((ativa - baseSys) * 10000) / 10000;
+        if (valorUnit !== null && Number.isFinite(valorUnit)) {
+          difValor = Math.round(difQtd * valorUnit * 100) / 100;
+        }
+      }
+
+      return {
+        codigo: item.codigo,
+        descricao: item.descricao,
+        unidade: item.unidade,
+        localizacao: item.localizacao,
+        familia: item.familia,
+        saldo: saldoSys,
+        valor: valorUnit,
+        c1,
+        c2,
+        c3,
+        ativa,
+        difQtd,
+        difValor,
+        searchIndex: item.searchIndex
+      };
+    });
+  }
+
+  function renderInventoryPanel() {
+    const allRows = buildInventoryPanelRows();
+
+    // 1. Atualiza KPIs Globais (sempre sobre o inventário inteiro)
+    let contados = 0;
+    let bateram = 0;
+    let totalSobrasRs = 0;
+    let totalFaltasRs = 0;
+
+    allRows.forEach(r => {
+      if (r.ativa !== null) {
+        contados++;
+        if (r.difQtd === 0) bateram++;
+        if (r.difValor !== null) {
+          if (r.difValor > 0) totalSobrasRs += r.difValor;
+          else if (r.difValor < 0) totalFaltasRs += r.difValor;
+        }
+      }
+    });
+
+    const pctAcc = contados > 0 ? Math.round((bateram / contados) * 100) : 0;
+    const liquidoRs = Math.round((totalSobrasRs + totalFaltasRs) * 100) / 100;
+
+    document.getElementById('kpi-contados').textContent = `${contados} / ${allRows.length}`;
+    document.getElementById('kpi-acuracidade').textContent = `${bateram} (${pctAcc}%)`;
+    document.getElementById('kpi-sobras').textContent = formatCurrencyBR(Math.round(totalSobrasRs * 100) / 100);
+    document.getElementById('kpi-faltas').textContent = formatCurrencyBR(Math.round(totalFaltasRs * 100) / 100);
+
+    const kpiLiq = document.getElementById('kpi-liquido');
+    kpiLiq.textContent = formatCurrencyBR(liquidoRs);
+    kpiLiq.classList.remove('inv-val-pos', 'inv-val-neg');
+    if (liquidoRs > 0) kpiLiq.classList.add('inv-val-pos');
+    else if (liquidoRs < 0) kpiLiq.classList.add('inv-val-neg');
+
+    // 2. Aplica filtro de status e barra de pesquisa do painel
+    const terms = state.invPanelSearch.trim().split(/\s+/).filter(Boolean).map(normalizeString);
+    let rows = allRows.filter(r => {
+      if (state.invPanelFilter === 'CONTADOS' && r.ativa === null) return false;
+      if (state.invPanelFilter === 'NAO_CONTADOS' && r.ativa !== null) return false;
+      if (state.invPanelFilter === 'DIVERGENTES' && (r.ativa === null || r.difQtd === 0)) return false;
+      if (state.invPanelFilter === 'POSITIVAS' && (r.ativa === null || r.difQtd <= 0)) return false;
+      if (state.invPanelFilter === 'NEGATIVAS' && (r.ativa === null || r.difQtd >= 0)) return false;
+      if (state.invPanelFilter === 'OK' && (r.ativa === null || r.difQtd !== 0)) return false;
+
+      if (terms.length > 0 && !terms.every(t => r.searchIndex.includes(t))) return false;
+      return true;
+    });
+
+    // 3. Ordenação clicável pelas colunas
+    const col = state.invSortCol;
+    const dir = state.invSortDir === 'asc' ? 1 : -1;
+
+    rows.sort((a, b) => {
+      const va = a[col];
+      const vb = b[col];
+      const aNull = va === null || va === undefined || va === '';
+      const bNull = vb === null || vb === undefined || vb === '';
+      if (aNull && bNull) return a.codigo.localeCompare(b.codigo);
+      if (aNull) return 1;
+      if (bNull) return -1;
+
+      if (typeof va === 'number' && typeof vb === 'number') {
+        return (va - vb) * dir;
+      }
+      return String(va).localeCompare(String(vb), 'pt-BR', { numeric: true }) * dir;
+    });
+
+    // Atualiza setas dos cabeçalhos
+    document.querySelectorAll('#inv-table thead th.sortable').forEach(th => {
+      const isCol = th.dataset.sort === col;
+      th.classList.toggle('sorted-active', isCol);
+      const ind = th.querySelector('.sort-ind');
+      if (ind) {
+        ind.textContent = isCol ? (state.invSortDir === 'asc' ? '▲' : '▼') : '⇅';
+      }
+    });
+
+    // 4. Renderiza linhas (limita visual inicial a 300 para manter rolagem instantânea)
+    const countEl = document.getElementById('inv-table-count');
+    const maxRender = 300;
+    const sliced = rows.slice(0, maxRender);
+    if (countEl) {
+      countEl.textContent = rows.length > maxRender
+        ? `Exibindo ${maxRender} de ${rows.length} itens (use a pesquisa para filtrar)`
+        : `${rows.length} ${rows.length === 1 ? 'item exibido' : 'itens exibidos'}`;
+    }
+
+    const tbody = document.getElementById('inv-table-body');
+    if (sliced.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="11" style="text-align: center; padding: 36px 16px; color: var(--text-muted); font-weight: 600;">
+            ${state.invPanelFilter === 'CONTADOS' && contados === 0
+              ? 'Nenhum item contado ainda. Clique em "+ Novo Lançamento" para iniciar a bipagem.'
+              : 'Nenhum item encontrado com os filtros atuais.'}
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = sliced.map(r => {
+      const rowCls = r.difQtd === null ? '' : (r.difQtd > 0 ? 'row-pos' : (r.difQtd < 0 ? 'row-neg' : ''));
+      const difQtdHtml = r.difQtd === null
+        ? `<span class="inv-val-muted">—</span>`
+        : `<span class="inv-diff-pill ${r.difQtd > 0 ? 'pos' : (r.difQtd < 0 ? 'neg' : 'ok')}">${escapeHtml(formatDiffQtyBR(r.difQtd))}</span>`;
+
+      const difValHtml = r.difValor === null
+        ? `<span class="inv-val-muted" title="${r.ativa !== null && r.valor === null ? 'Sem preço na aba VALOR' : ''}">—</span>`
+        : `<span class="inv-diff-pill ${r.difValor > 0 ? 'pos' : (r.difValor < 0 ? 'neg' : 'ok')}">${escapeHtml(formatCurrencyBR(r.difValor))}</span>`;
+
+      // Próxima contagem sugerida ao clicar em "Contar"
+      const proxContagem = r.c1 === null ? 1 : (r.c2 === null ? 2 : 3);
+
+      return `
+        <tr class="${rowCls}">
+          <td class="inv-td-code">${escapeHtml(r.codigo)}</td>
+          <td class="inv-td-desc" title="${escapeHtml(r.descricao)}">${escapeHtml(r.descricao)}</td>
+          <td class="col-center"><span class="badge badge-um">${escapeHtml(r.unidade)}</span></td>
+          <td class="col-center inv-td-loc">${escapeHtml(r.localizacao)}</td>
+          <td class="col-num">${r.saldo !== null ? escapeHtml(formatSaldoBR(r.saldo)) : '<span class="inv-val-muted">—</span>'}</td>
+          <td class="col-num">${r.c1 !== null ? escapeHtml(formatSaldoBR(r.c1)) : '<span class="inv-val-muted">—</span>'}</td>
+          <td class="col-num">${r.c2 !== null ? escapeHtml(formatSaldoBR(r.c2)) : '<span class="inv-val-muted">—</span>'}</td>
+          <td class="col-num">${r.c3 !== null ? escapeHtml(formatSaldoBR(r.c3)) : '<span class="inv-val-muted">—</span>'}</td>
+          <td class="col-num">${difQtdHtml}</td>
+          <td class="col-num">${difValHtml}</td>
+          <td class="col-center">
+            <button type="button" class="inv-btn-recount" data-code="${escapeHtml(r.codigo)}" data-next="${proxContagem}" title="Lançar Contagem ${proxContagem} para este item">
+              + C${proxContagem}
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('.inv-btn-recount').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cod = btn.dataset.code;
+        const prox = parseInt(btn.dataset.next, 10) || 1;
+        setInvSelectedCount(prox);
+        switchInventorySubView('entry');
+        const codeInput = document.getElementById('inv-item-code');
+        if (codeInput) {
+          codeInput.value = cod;
+          updateInvItemPreview(true);
+        }
+      });
+    });
+  }
+
+  function exportarPainelInventarioCsv() {
+    const rows = buildInventoryPanelRows();
+    const header = [
+      'Item', 'Descricao', 'UN', 'Localizacao', 'Saldo Sistema',
+      'Contagem 1', 'Contagem 2', 'Contagem 3', 'Dif Qtd', 'Preco Unitario', 'Dif Reais'
+    ];
+    const fmtCsvNum = (v) => (v === null || v === undefined ? '' : String(v).replace('.', ','));
+    const esc = (s) => `"${String(s || '').replace(/"/g, '""')}"`;
+
+    const lines = [header.join(';')];
+    rows.forEach(r => {
+      lines.push([
+        `="${r.codigo}"`,
+        esc(r.descricao),
+        esc(r.unidade),
+        esc(r.localizacao),
+        fmtCsvNum(r.saldo),
+        fmtCsvNum(r.c1),
+        fmtCsvNum(r.c2),
+        fmtCsvNum(r.c3),
+        fmtCsvNum(r.difQtd),
+        fmtCsvNum(r.valor),
+        fmtCsvNum(r.difValor)
+      ].join(';'));
+    });
+
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const dt = new Date().toISOString().slice(0, 10);
+    a.download = `inventario_almoxarifado_cilex_${dt}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('📥 Relatório de inventário exportado (CSV/Excel)!');
   }
 
   // INICIALIZAÇÃO DE EVENTOS DOS MODAIS
@@ -1643,10 +2378,96 @@
       document.getElementById('installHelpModal').classList.remove('active');
     });
 
-    // Botão Flutuante e Modal Adicionar Novo Item
-    if (DOM.btnFabAddItem) {
-      DOM.btnFabAddItem.addEventListener('click', abrirModalAdicionarItem);
+    // Dock Inferior (3 botões: Início, + Novo Item, Inventário)
+    if (DOM.navBtnHome) {
+      DOM.navBtnHome.addEventListener('click', () => switchMainView('catalog'));
     }
+    if (DOM.navBtnAdd) {
+      DOM.navBtnAdd.addEventListener('click', abrirModalAdicionarItem);
+    }
+    if (DOM.navBtnInventory) {
+      DOM.navBtnInventory.addEventListener('click', () => switchMainView('inventory'));
+    }
+
+    // Subtelas do Inventário (+ Novo Lançamento | Painel de Controle)
+    document.getElementById('btn-inv-tab-entry').addEventListener('click', () => switchInventorySubView('entry'));
+    document.getElementById('btn-inv-tab-panel').addEventListener('click', () => switchInventorySubView('panel'));
+    document.getElementById('btn-inv-export').addEventListener('click', exportarPainelInventarioCsv);
+    document.getElementById('btn-inv-clear-all').addEventListener('click', limparTodoInventario);
+
+    // Restaura Registro salvo do operador no Inventário
+    const savedReg = localStorage.getItem(CONFIG.INV_REGISTRO_KEY);
+    if (savedReg) {
+      document.getElementById('inv-registro').value = savedReg;
+    }
+
+    // Seletor Contagem 1 / 2 / 3
+    document.querySelectorAll('.inv-count-pill').forEach(btn => {
+      btn.addEventListener('click', () => setInvSelectedCount(parseInt(btn.dataset.count, 10) || 1));
+    });
+
+    // Campo de Bipagem / Digitação do Item (12 dígitos)
+    const invCodeInput = document.getElementById('inv-item-code');
+    invCodeInput.addEventListener('input', (e) => {
+      const onlyDigits = e.target.value.replace(/\D/g, '').slice(0, 12);
+      if (e.target.value !== onlyDigits) e.target.value = onlyDigits;
+      updateInvItemPreview(onlyDigits.length === 12);
+    });
+    invCodeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const item = updateInvItemPreview(true);
+        if (!item && invCodeInput.value.length > 0) {
+          showToast('⚠️ Código inválido ou não encontrado no catálogo.');
+        }
+      }
+    });
+    document.getElementById('btn-inv-clear-code').addEventListener('click', () => resetInvEntryFields(true));
+
+    // Form de Lançamento de Inventário
+    document.getElementById('invEntryForm').addEventListener('submit', submeterLancamentoInventario);
+    document.getElementById('btn-inv-reset').addEventListener('click', () => resetInvEntryFields(true));
+
+    // Pesquisa e Filtros do Painel de Controle
+    const invSearchInp = document.getElementById('inv-panel-search');
+    const invSearchClr = document.getElementById('inv-panel-search-clear');
+    let invSearchT;
+    invSearchInp.addEventListener('input', (e) => {
+      clearTimeout(invSearchT);
+      invSearchT = setTimeout(() => {
+        state.invPanelSearch = e.target.value;
+        invSearchClr.style.display = state.invPanelSearch ? 'block' : 'none';
+        renderInventoryPanel();
+      }, 150);
+    });
+    invSearchClr.addEventListener('click', () => {
+      invSearchInp.value = '';
+      state.invPanelSearch = '';
+      invSearchClr.style.display = 'none';
+      renderInventoryPanel();
+    });
+
+    document.querySelectorAll('.inv-filter-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.invPanelFilter = btn.dataset.filter;
+        document.querySelectorAll('.inv-filter-pill').forEach(b => b.classList.toggle('active', b === btn));
+        renderInventoryPanel();
+      });
+    });
+
+    // Ordenação clicável nas colunas da tabela do Painel de Controle
+    document.querySelectorAll('#inv-table thead th.sortable').forEach(th => {
+      th.addEventListener('click', () => {
+        const col = th.dataset.sort;
+        if (state.invSortCol === col) {
+          state.invSortDir = state.invSortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          state.invSortCol = col;
+          state.invSortDir = (col === 'difValor' || col === 'difQtd' || col === 'saldo' || col === 'c1' || col === 'c2' || col === 'c3') ? 'asc' : 'asc';
+        }
+        renderInventoryPanel();
+      });
+    });
     document.getElementById('btnCancelAddItem').addEventListener('click', () => {
       document.getElementById('addItemModal').classList.remove('active');
       resetNewItemPhoto();

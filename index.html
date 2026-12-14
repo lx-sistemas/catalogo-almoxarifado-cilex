@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Catálogo de Estoque - Almoxarifado Cilex</title>
-    <meta name="description" content="Sistema corporativo de consulta de catálogo de estoque com busca inteligente, filtros por família, FDS e gestão visual." />
+    <meta name="description" content="Sistema corporativo de catálogo de estoque, FDS e inventário físico com bipagem por coletor e painel de divergências em tempo real." />
     <link rel="stylesheet" href="style.css" />
     <link rel="manifest" href="manifest.json" />
     <meta name="theme-color" content="#2563eb" />
@@ -80,29 +80,303 @@
 
     <!-- MAIN -->
     <main class="main-content">
-      <div id="loading-state" class="loading-state">
-        <div class="spinner"></div>
-        <h2 class="state-title">Sincronizando Catálogo...</h2>
-        <p class="state-desc">Carregando itens da base de dados.</p>
+      <!-- VISÃO 1: CATÁLOGO (INÍCIO) -->
+      <div id="catalog-view">
+        <div id="loading-state" class="loading-state">
+          <div class="spinner"></div>
+          <h2 class="state-title">Sincronizando Catálogo...</h2>
+          <p class="state-desc">Carregando itens da base de dados.</p>
+        </div>
+        <div id="empty-state" class="empty-state" style="display: none;">
+          <h2 class="state-title">Nenhum item localizado</h2>
+          <p class="state-desc">Tente outros termos ou redefina os filtros.</p>
+        </div>
+        <section id="products-grid" class="products-grid"></section>
+        <div id="infinite-scroll-sentinel" style="display: none; padding: 20px; text-align: center; color: var(--text-muted);">
+          Carregando mais itens...
+        </div>
       </div>
-      <div id="empty-state" class="empty-state" style="display: none;">
-        <h2 class="state-title">Nenhum item localizado</h2>
-        <p class="state-desc">Tente outros termos ou redefina os filtros.</p>
-      </div>
-      <section id="products-grid" class="products-grid"></section>
-      <div id="infinite-scroll-sentinel" style="display: none; padding: 20px; text-align: center; color: var(--text-muted);">
-        Carregando mais itens...
-      </div>
+
+      <!-- VISÃO 2: INVENTÁRIO FÍSICO (SOMENTE LOGADO) -->
+      <section id="inventory-view" class="inventory-view" style="display: none;">
+        <!-- Barra Superior do Inventário -->
+        <div class="inv-top-bar">
+          <div class="inv-tabs-group">
+            <button type="button" id="btn-inv-tab-entry" class="inv-tab-btn active">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>Novo Lançamento</span>
+            </button>
+            <button type="button" id="btn-inv-tab-panel" class="inv-tab-btn">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="7"></rect>
+                <rect x="14" y="3" width="7" height="7"></rect>
+                <rect x="14" y="14" width="7" height="7"></rect>
+                <rect x="3" y="14" width="7" height="7"></rect>
+              </svg>
+              <span>Painel de Controle</span>
+            </button>
+          </div>
+
+          <div class="inv-top-tools">
+            <button type="button" id="btn-inv-export" class="inv-tool-btn" title="Exportar painel para Excel (CSV)">
+              📥 Exportar Excel
+            </button>
+            <button type="button" id="btn-inv-clear-all" class="inv-tool-btn inv-tool-danger" title="Zerar todas as contagens para iniciar um novo inventário">
+              🧹 Zerar Contagens
+            </button>
+          </div>
+        </div>
+
+        <!-- SUBTELA A: NOVO LANÇAMENTO (OTIMIZADA PARA COLETOR / BIPAGEM) -->
+        <div id="inv-entry-subview" class="inv-subview">
+          <div class="inv-entry-grid">
+            <!-- Cartão do Formulário de Bipagem -->
+            <div class="inv-card inv-form-card">
+              <div class="inv-card-header">
+                <div>
+                  <h2 class="inv-card-title">📟 Lançamento de Inventário</h2>
+                  <p class="inv-card-subtitle">Bipe a etiqueta (12 dígitos) ou digite o código do item</p>
+                </div>
+                <span id="inv-date-badge" class="inv-date-badge"></span>
+              </div>
+
+              <form id="invEntryForm" class="inv-form" autocomplete="off">
+                <!-- Registro + Contagem -->
+                <div class="inv-form-row-2">
+                  <div class="inv-field">
+                    <label class="modal-label" for="inv-registro">REGISTRO (OPERADOR): *</label>
+                    <input type="text" id="inv-registro" class="modal-input" placeholder="Ex: Nome ou Matrícula" required>
+                  </div>
+                  <div class="inv-field">
+                    <label class="modal-label">CONTAGEM ATIVA: *</label>
+                    <div class="inv-count-selector" role="radiogroup" aria-label="Selecionar contagem">
+                      <button type="button" class="inv-count-pill active" data-count="1">Conta 1</button>
+                      <button type="button" class="inv-count-pill" data-count="2">Conta 2</button>
+                      <button type="button" class="inv-count-pill" data-count="3">Conta 3</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Campo Item (Bipagem 12 dígitos) -->
+                <div class="inv-field">
+                  <div class="inv-label-between">
+                    <label class="modal-label" style="margin-bottom: 0;" for="inv-item-code">ITEM (BIPAR OU DIGITAR): *</label>
+                    <span id="inv-code-counter" class="code-counter">0 / 12 dígitos</span>
+                  </div>
+                  <div class="inv-scan-input-wrap">
+                    <span class="inv-scan-icon">║█║</span>
+                    <input
+                      type="text"
+                      id="inv-item-code"
+                      class="modal-input inv-scan-input"
+                      inputmode="numeric"
+                      maxlength="12"
+                      placeholder="Bipe o código de barras (12 dígitos)..."
+                      required
+                    >
+                    <button type="button" id="btn-inv-clear-code" class="inv-input-clear" title="Limpar item" style="display: none;">✕</button>
+                  </div>
+                </div>
+
+                <!-- Preview automático do item bipado -->
+                <div id="inv-item-preview" class="inv-item-preview" style="display: none;">
+                  <div class="inv-preview-thumb-wrap">
+                    <img id="inv-preview-img" src="" alt="Item" style="display: none;">
+                    <div id="inv-preview-noimg" class="inv-preview-noimg">📦</div>
+                  </div>
+                  <div class="inv-preview-info">
+                    <div class="inv-preview-badges">
+                      <span id="inv-preview-family" class="badge badge-family"></span>
+                      <span id="inv-preview-um" class="badge badge-um"></span>
+                      <span id="inv-preview-saldo" class="badge inv-badge-sys"></span>
+                    </div>
+                    <div id="inv-preview-desc" class="inv-preview-desc"></div>
+                    <div id="inv-preview-counts" class="inv-preview-counts"></div>
+                  </div>
+                </div>
+
+                <div id="inv-item-notfound" class="inv-item-notfound" style="display: none;">
+                  ⚠️ Código de 12 dígitos não encontrado no catálogo. Verifique a etiqueta ou cadastre em <b>+ Novo Item</b>.
+                </div>
+
+                <!-- Depósito (Auto AM) + Localização (Auto) -->
+                <div class="inv-form-row-2">
+                  <div class="inv-field">
+                    <label class="modal-label" for="inv-deposito">DEPÓSITO:</label>
+                    <input type="text" id="inv-deposito" class="modal-input inv-readonly-input" value="AM" readonly>
+                  </div>
+                  <div class="inv-field">
+                    <label class="modal-label" for="inv-localizacao">LOCALIZAÇÃO:</label>
+                    <input type="text" id="inv-localizacao" class="modal-input" placeholder="Preenchimento automático">
+                  </div>
+                </div>
+
+                <!-- Quantidade Manual -->
+                <div class="inv-field">
+                  <label class="modal-label" for="inv-qtd">QUANTIDADE CONTADA: *</label>
+                  <input
+                    type="text"
+                    id="inv-qtd"
+                    class="modal-input inv-qtd-input"
+                    inputmode="decimal"
+                    placeholder="0"
+                    required
+                  >
+                  <p class="inv-field-hint">
+                    💡 Se bipar o mesmo item novamente na mesma contagem, a quantidade será <b>somada automaticamente</b>.
+                  </p>
+                </div>
+
+                <!-- Botões OK / Limpar -->
+                <div class="inv-form-actions">
+                  <button type="submit" id="btn-inv-submit" class="whatsapp-action-btn inv-btn-ok">
+                    ✅ Confirmar (OK)
+                  </button>
+                  <button type="button" id="btn-inv-reset" class="btn-modal-cancel inv-btn-cancel">
+                    Limpar
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <!-- Cartão de Últimos Lançamentos -->
+            <div class="inv-card inv-recent-card">
+              <div class="inv-card-header">
+                <div>
+                  <h3 class="inv-card-title">🕒 Últimos Lançamentos</h3>
+                  <p id="inv-recent-subtitle" class="inv-card-subtitle">0 registros lançados</p>
+                </div>
+              </div>
+              <div id="inv-recent-list" class="inv-recent-list">
+                <div class="inv-empty-mini">Nenhum lançamento registrado neste inventário ainda.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUBTELA B: PAINEL DE CONTROLE (DIVERGÊNCIAS EM TEMPO REAL) -->
+        <div id="inv-panel-subview" class="inv-subview" style="display: none;">
+          <!-- Cards KPI -->
+          <div class="inv-kpi-grid">
+            <div class="inv-kpi-card">
+              <div class="inv-kpi-icon inv-kpi-blue">📦</div>
+              <div>
+                <div class="inv-kpi-label">Itens Contados</div>
+                <div id="kpi-contados" class="inv-kpi-value">0 / 0</div>
+              </div>
+            </div>
+            <div class="inv-kpi-card">
+              <div class="inv-kpi-icon inv-kpi-slate">🎯</div>
+              <div>
+                <div class="inv-kpi-label">Bateram (Sem Dif.)</div>
+                <div id="kpi-acuracidade" class="inv-kpi-value">0 (0%)</div>
+              </div>
+            </div>
+            <div class="inv-kpi-card">
+              <div class="inv-kpi-icon inv-kpi-green">📈</div>
+              <div>
+                <div class="inv-kpi-label">Sobras (+ R$)</div>
+                <div id="kpi-sobras" class="inv-kpi-value inv-val-pos">R$ 0,00</div>
+              </div>
+            </div>
+            <div class="inv-kpi-card">
+              <div class="inv-kpi-icon inv-kpi-red">📉</div>
+              <div>
+                <div class="inv-kpi-label">Faltas (- R$)</div>
+                <div id="kpi-faltas" class="inv-kpi-value inv-val-neg">R$ 0,00</div>
+              </div>
+            </div>
+            <div class="inv-kpi-card">
+              <div class="inv-kpi-icon inv-kpi-amber">💰</div>
+              <div>
+                <div class="inv-kpi-label">Saldo Divergência</div>
+                <div id="kpi-liquido" class="inv-kpi-value">R$ 0,00</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Busca e Filtros do Painel -->
+          <div class="inv-panel-toolbar">
+            <div class="inv-panel-search-wrap">
+              <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input type="text" id="inv-panel-search" class="search-input" placeholder="Pesquisar item no painel por código, descrição, localização..." autocomplete="off">
+              <button type="button" id="inv-panel-search-clear" class="search-clear-btn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+              </button>
+            </div>
+
+            <div id="inv-panel-filters" class="inv-panel-filters">
+              <button type="button" class="inv-filter-pill active" data-filter="CONTADOS">Já Contados</button>
+              <button type="button" class="inv-filter-pill" data-filter="DIVERGENTES">Com Divergência</button>
+              <button type="button" class="inv-filter-pill" data-filter="POSITIVAS">Sobras (+)</button>
+              <button type="button" class="inv-filter-pill" data-filter="NEGATIVAS">Faltas (-)</button>
+              <button type="button" class="inv-filter-pill" data-filter="OK">Bateu (0)</button>
+              <button type="button" class="inv-filter-pill" data-filter="NAO_CONTADOS">Não Contados</button>
+              <button type="button" class="inv-filter-pill" data-filter="TODOS">Todos</button>
+            </div>
+          </div>
+
+          <!-- Tabela de Divergências Ordenável -->
+          <div class="inv-table-card">
+            <div class="inv-table-meta">
+              <span id="inv-table-count">0 itens exibidos</span>
+              <span class="inv-table-tip">Clique em qualquer coluna para ordenar</span>
+            </div>
+            <div class="inv-table-responsive">
+              <table class="inv-table" id="inv-table">
+                <thead>
+                  <tr>
+                    <th class="sortable" data-sort="codigo">Item <span class="sort-ind">⇅</span></th>
+                    <th class="sortable" data-sort="descricao">Descrição <span class="sort-ind">⇅</span></th>
+                    <th class="sortable col-center" data-sort="unidade">UN <span class="sort-ind">⇅</span></th>
+                    <th class="sortable col-center" data-sort="localizacao">Localização <span class="sort-ind">⇅</span></th>
+                    <th class="sortable col-num" data-sort="saldo">Saldo Sistema <span class="sort-ind">⇅</span></th>
+                    <th class="sortable col-num" data-sort="c1">Contagem 1 <span class="sort-ind">⇅</span></th>
+                    <th class="sortable col-num" data-sort="c2">Contagem 2 <span class="sort-ind">⇅</span></th>
+                    <th class="sortable col-num" data-sort="c3">Contagem 3 <span class="sort-ind">⇅</span></th>
+                    <th class="sortable col-num" data-sort="difQtd">Dif. Qtd <span class="sort-ind">⇅</span></th>
+                    <th class="sortable col-num" data-sort="difValor">Dif. R$ <span class="sort-ind">⇅</span></th>
+                    <th class="col-center">Ação</th>
+                  </tr>
+                </thead>
+                <tbody id="inv-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
-    <!-- BOTÃO FLUTUANTE INFERIOR (SOMENTE PARA USUÁRIOS LOGADOS) -->
-    <button type="button" id="btn-fab-add-item" class="fab-add-item" style="display: none;" title="Cadastrar novo item no catálogo">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="12" y1="5" x2="12" y2="19"></line>
-        <line x1="5" y1="12" x2="19" y2="12"></line>
-      </svg>
-      <span>Adicionar Novo Item</span>
-    </button>
+    <!-- DOCK DE NAVEGAÇÃO INFERIOR FLUTUANTE (SOMENTE PARA USUÁRIOS LOGADOS) -->
+    <nav id="bottom-nav-dock" class="bottom-nav-dock" style="display: none;" aria-label="Navegação principal">
+      <button type="button" id="nav-btn-home" class="dock-btn active" title="Tela inicial do Catálogo">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+          <polyline points="9 22 9 12 15 12 15 22"></polyline>
+        </svg>
+        <span>Início</span>
+      </button>
+      <button type="button" id="nav-btn-add" class="dock-btn" title="Cadastrar novo item no catálogo">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <span>Novo Item</span>
+      </button>
+      <button type="button" id="nav-btn-inventory" class="dock-btn" title="Módulo de Inventário Físico">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
+          <rect x="9" y="3" width="6" height="4" rx="1"></rect>
+          <path d="M9 14l2 2 4-4"></path>
+        </svg>
+        <span>Inventário</span>
+      </button>
+    </nav>
 
     <!-- TOAST & LOADING OVERLAY -->
     <div id="toast-notification" class="toast-notification"></div>
