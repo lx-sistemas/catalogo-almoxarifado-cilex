@@ -10,7 +10,8 @@
     MAX_IMAGE_DIMENSION: 1080,
     IMAGE_JPEG_QUALITY: 0.78,
     MAX_PDF_BYTES: 12 * 1024 * 1024, // 12 MB
-    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v34',
+    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v35',
+    INV_BASE_CACHE_KEY: 'catalogo_inventario_base_saldo_v2',
     INV_CACHE_KEY: 'catalogo_inventario_lancamentos_v1',
     INV_REGISTRO_KEY: 'catalogo_inventario_registro_v1',
     THEME_STORAGE_KEY: 'catalogo_estoque_theme',
@@ -31,8 +32,11 @@
     activeView: 'catalog', // 'catalog' | 'inventory'
     invSubView: 'entry',   // 'entry' | 'panel'
     invSelectedCount: 1,
+    saldoItemsRaw: [],
+    inventoryItems: [],
     invLancamentos: [],
     invPanelFilter: 'CONTADOS',
+    invPanelLimit: 300,
     invPanelSearch: '',
     invSortCol: 'difValor',
     invSortDir: 'asc' // menores/piores faltas primeiro ou alternável
@@ -156,6 +160,14 @@
       localStorage.setItem(CONFIG.INV_CACHE_KEY, JSON.stringify(state.invLancamentos));
     } catch (e) {
       console.warn('Não foi possível salvar cache do inventário:', e);
+    }
+  }
+
+  function saveInventoryBaseCache() {
+    try {
+      localStorage.setItem(CONFIG.INV_BASE_CACHE_KEY, JSON.stringify(state.saldoItemsRaw));
+    } catch (e) {
+      console.warn('Cache da base SALDO ATUAL excedeu o limite local (seguindo em memória):', e);
     }
   }
 
@@ -400,6 +412,14 @@
       } catch (e) {}
 
       try {
+        const cachedBase = localStorage.getItem(CONFIG.INV_BASE_CACHE_KEY);
+        if (cachedBase) {
+          const parsedBase = JSON.parse(cachedBase);
+          if (Array.isArray(parsedBase)) state.saldoItemsRaw = parsedBase;
+        }
+      } catch (e) {}
+
+      try {
         const cached = localStorage.getItem(CONFIG.STORAGE_CACHE_KEY);
         if (cached) {
           processRawItems(JSON.parse(cached));
@@ -420,6 +440,10 @@
           itemsArr = payload;
         } else if (payload && Array.isArray(payload.itens)) {
           itemsArr = payload.itens;
+          if (Array.isArray(payload.itensSaldo)) {
+            state.saldoItemsRaw = payload.itensSaldo;
+            saveInventoryBaseCache();
+          }
           if (Array.isArray(payload.lancamentos)) {
             state.invLancamentos = payload.lancamentos.map(normalizeLancamento);
             saveInventoryCache();
@@ -428,6 +452,8 @@
         if (itemsArr && itemsArr.length) {
           localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(itemsArr));
           processRawItems(itemsArr);
+        } else {
+          rebuildInventoryItems();
         }
         if (state.activeView === 'inventory') {
           renderInventoryAll();
@@ -441,8 +467,9 @@
   }
 
   DOM.btnSyncApi.onclick = () => {
-    showToast('🔄 Atualizando dados do catálogo...');
+    showToast('🔄 Atualizando dados do catálogo e inventário...');
     localStorage.removeItem(CONFIG.STORAGE_CACHE_KEY);
+    localStorage.removeItem(CONFIG.INV_BASE_CACHE_KEY);
     fetchCatalogFromApi(true);
   };
 
@@ -463,6 +490,7 @@
     })).filter(i => i.codigo || i.descricao);
 
     extractFamiliesAndUnits();
+    rebuildInventoryItems();
     renderCategories();
     applyFilters();
   }
@@ -926,6 +954,7 @@
     if (card.updateFdsUI) card.updateFdsUI(false);
 
     extractFamiliesAndUnits();
+    rebuildInventoryItems();
     renderCategories();
     saveLocalCache();
     showToast(`🏷️ Salvando família ${novaFamilia}...`, 2200);
@@ -1011,6 +1040,7 @@
     if (umSpan) umSpan.textContent = novaUnidade;
 
     extractFamiliesAndUnits();
+    rebuildInventoryItems();
     saveLocalCache();
     showToast(`📏 Salvando unidade ${novaUnidade}...`, 2200);
 
@@ -1430,6 +1460,7 @@
     item.searchIndex = normalizeString(`${item.codigo} ${item.descricao} ${item.familia} ${item.localizacao}`);
     const localSpan = card.querySelector('.local-text');
     if (localSpan) localSpan.textContent = locFormatada;
+    rebuildInventoryItems();
     saveLocalCache();
     showToast(`📍 Salvando localização ${locFormatada}...`, 2200);
 
@@ -1627,8 +1658,129 @@
     };
   }
 
+  function rebuildInventoryItems() {
+    // Monta a base unificada do Inventário (1 linha por código):
+    // Fonte principal: TODOS os itens da aba SALDO ATUAL (unificados e somados),
+    // enriquecidos com localização, família e foto do Catálogo (AM BASE ORIGINAL) quando existirem.
+    const catalogMap = new Map();
+    for (let i = 0; i < state.allItems.length; i++) {
+      const cat = state.allItems[i];
+      if (cat.codigo) catalogMap.set(cat.codigo, cat);
+    }
+
+    const invMap = new Map();
+
+    if (Array.isArray(state.saldoItemsRaw) && state.saldoItemsRaw.length > 0) {
+      for (let i = 0; i < state.saldoItemsRaw.length; i++) {
+        const raw = state.saldoItemsRaw[i];
+        const codigo = String(raw.c ?? raw.codigo ?? '').trim();
+        if (!codigo) continue;
+
+        const saldoVal = parseSaldoValue(raw.s ?? raw.saldo);
+        const valorRaw = parseSaldoValue(raw.v ?? raw.valor);
+        const descRaw = String(raw.d ?? raw.descricao ?? '').trim();
+        const unRaw = String(raw.u ?? raw.unidade ?? '').trim();
+        const locRaw = String(raw.l ?? raw.localizacao ?? '').trim();
+        const depRaw = String(raw.p ?? raw.deposito ?? 'AM').trim() || 'AM';
+
+        // Garantia extra no frontend: se vier código repetido, consolida em 1 única linha somando o saldo
+        if (invMap.has(codigo)) {
+          const prev = invMap.get(codigo);
+          if (saldoVal !== null) {
+            prev.saldo = Math.round(((prev.saldo ?? 0) + saldoVal) * 10000) / 10000;
+          }
+          if ((!prev.localizacao || prev.localizacao === '-') && locRaw) {
+            prev.localizacao = locRaw;
+          }
+          if (prev.valor === null && valorRaw !== null) {
+            prev.valor = valorRaw;
+          }
+          continue;
+        }
+
+        const cat = catalogMap.get(codigo) || null;
+        const catLoc = cat && cat.localizacao && cat.localizacao !== '-' ? cat.localizacao : '';
+        const localizacaoFinal = catLoc || locRaw || '-';
+        const descricaoFinal = (cat && cat.descricao) ? cat.descricao : (descRaw || 'SEM DESCRIÇÃO');
+        const unidadeFinal = (cat && cat.unidade) ? cat.unidade : (unRaw || 'UN');
+        const familiaFinal = (cat && cat.familia) ? cat.familia : 'SALDO ATUAL';
+        const valorFinal = valorRaw !== null ? valorRaw : (cat ? cat.valor : null);
+
+        invMap.set(codigo, {
+          codigo,
+          descricao: descricaoFinal,
+          unidade: unidadeFinal,
+          localizacao: localizacaoFinal,
+          deposito: depRaw,
+          familia: familiaFinal,
+          foto: cat ? cat.foto : '',
+          saldo: saldoVal,
+          valor: valorFinal,
+          emCatalogo: Boolean(cat),
+          searchIndex: normalizeString(`${codigo} ${descricaoFinal} ${familiaFinal} ${localizacaoFinal}`)
+        });
+      }
+      // Garantia extra: remove qualquer item cujo saldo consolidado tenha ficado zerado (0)
+      invMap.forEach((val, key) => {
+        if (val.saldo === null || val.saldo === 0) {
+          invMap.delete(key);
+        }
+      });
+    } else {
+      // Fallback caso o Apps Script ainda não tenha sido republicado com itensSaldo
+      for (let i = 0; i < state.allItems.length; i++) {
+        const cat = state.allItems[i];
+        if (!cat.codigo || invMap.has(cat.codigo)) continue;
+        if (cat.saldo === null || cat.saldo === 0) continue;
+        invMap.set(cat.codigo, {
+          codigo: cat.codigo,
+          descricao: cat.descricao,
+          unidade: cat.unidade,
+          localizacao: cat.localizacao || '-',
+          deposito: 'AM',
+          familia: cat.familia || 'GERAL',
+          foto: cat.foto || '',
+          saldo: cat.saldo,
+          valor: cat.valor,
+          emCatalogo: true,
+          searchIndex: cat.searchIndex
+        });
+      }
+    }
+
+    // Garante que qualquer item já lançado no inventário também apareça no painel (mesmo se não estiver na aba SALDO ATUAL)
+    for (let i = 0; i < state.invLancamentos.length; i++) {
+      const l = state.invLancamentos[i];
+      if (!l.codigo || invMap.has(l.codigo)) continue;
+      const cat = catalogMap.get(l.codigo) || null;
+      const desc = (cat && cat.descricao) || l.descricao || 'ITEM LANÇADO';
+      const un = (cat && cat.unidade) || 'UN';
+      const loc = (cat && cat.localizacao) || l.localizacao || '-';
+      const fam = (cat && cat.familia) || 'FORA DO SALDO';
+      invMap.set(l.codigo, {
+        codigo: l.codigo,
+        descricao: desc,
+        unidade: un,
+        localizacao: loc,
+        deposito: l.deposito || 'AM',
+        familia: fam,
+        foto: cat ? cat.foto : '',
+        saldo: cat ? cat.saldo : null,
+        valor: cat ? cat.valor : null,
+        emCatalogo: Boolean(cat),
+        searchIndex: normalizeString(`${l.codigo} ${desc} ${fam} ${loc}`)
+      });
+    }
+
+    state.inventoryItems = Array.from(invMap.values());
+  }
+
   function findItemByCode(codigo) {
-    return state.allItems.find(i => i.codigo === codigo) || null;
+    return (
+      state.inventoryItems.find(i => i.codigo === codigo) ||
+      state.allItems.find(i => i.codigo === codigo) ||
+      null
+    );
   }
 
   function getItemCountsMap() {
@@ -1778,9 +1930,14 @@
     notFoundBox.style.display = 'none';
     previewBox.style.display = 'flex';
 
-    // Preenche localização automática do item
+    // Preenche depósito e localização automática do item (se não tiver localização, fica livre/em branco)
+    if (depInput) {
+      depInput.value = item.deposito || 'AM';
+    }
     if (locInput) {
-      locInput.value = item.localizacao && item.localizacao !== '-' ? item.localizacao : '';
+      const hasLoc = item.localizacao && item.localizacao !== '-';
+      locInput.value = hasLoc ? item.localizacao : '';
+      locInput.placeholder = hasLoc ? 'Preenchimento automático' : 'Sem localização (opcional)';
     }
 
     const imgEl = document.getElementById('inv-preview-img');
@@ -1893,6 +2050,7 @@
 
     // 1. ATUALIZA NA HORA NA TELA (FLUXO ULTRA-RÁPIDO PARA COLETOR)
     state.invLancamentos.unshift(lancamento);
+    rebuildInventoryItems();
     saveInventoryCache();
     renderRecentLancamentos();
     resetInvEntryFields(true);
@@ -2050,8 +2208,9 @@
   // MONTAGEM DOS DADOS DO PAINEL DE CONTROLE
   function buildInventoryPanelRows() {
     const countsMap = getItemCountsMap();
+    const baseList = state.inventoryItems.length > 0 ? state.inventoryItems : state.allItems;
 
-    return state.allItems.map(item => {
+    return baseList.map(item => {
       const cEntry = countsMap.get(item.codigo) || null;
       const c1 = cEntry ? cEntry.c1 : null;
       const c2 = cEntry ? cEntry.c2 : null;
@@ -2167,13 +2326,13 @@
       }
     });
 
-    // 4. Renderiza linhas (limita visual inicial a 300 para manter rolagem instantânea)
+    // 4. Renderiza linhas (carrega em lotes para manter o painel leve mesmo com milhares de itens)
     const countEl = document.getElementById('inv-table-count');
-    const maxRender = 300;
+    const maxRender = state.invPanelLimit || 300;
     const sliced = rows.slice(0, maxRender);
     if (countEl) {
       countEl.textContent = rows.length > maxRender
-        ? `Exibindo ${maxRender} de ${rows.length} itens (use a pesquisa para filtrar)`
+        ? `Exibindo ${maxRender} de ${rows.length} itens (use a pesquisa ou carregue mais abaixo)`
         : `${rows.length} ${rows.length === 1 ? 'item exibido' : 'itens exibidos'}`;
     }
 
@@ -2224,6 +2383,26 @@
         </tr>
       `;
     }).join('');
+
+    if (rows.length > sliced.length) {
+      const restantes = rows.length - sliced.length;
+      const trMore = document.createElement('tr');
+      trMore.innerHTML = `
+        <td colspan="11" style="text-align: center; padding: 14px;">
+          <button type="button" id="btn-inv-load-more" class="inv-tool-btn" style="margin: 0 auto;">
+            ⬇️ Carregar mais itens (${restantes} restantes)
+          </button>
+        </td>
+      `;
+      tbody.appendChild(trMore);
+      const btnMore = trMore.querySelector('#btn-inv-load-more');
+      if (btnMore) {
+        btnMore.addEventListener('click', () => {
+          state.invPanelLimit = (state.invPanelLimit || 300) + 300;
+          renderInventoryPanel();
+        });
+      }
+    }
 
     tbody.querySelectorAll('.inv-btn-recount').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2436,6 +2615,7 @@
       clearTimeout(invSearchT);
       invSearchT = setTimeout(() => {
         state.invPanelSearch = e.target.value;
+        state.invPanelLimit = 300;
         invSearchClr.style.display = state.invPanelSearch ? 'block' : 'none';
         renderInventoryPanel();
       }, 150);
@@ -2450,6 +2630,7 @@
     document.querySelectorAll('.inv-filter-pill').forEach(btn => {
       btn.addEventListener('click', () => {
         state.invPanelFilter = btn.dataset.filter;
+        state.invPanelLimit = 300;
         document.querySelectorAll('.inv-filter-pill').forEach(b => b.classList.toggle('active', b === btn));
         renderInventoryPanel();
       });
