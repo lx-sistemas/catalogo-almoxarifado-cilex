@@ -1,7 +1,7 @@
 {
   "name": "Catálogo de Estoque - Almoxarifado Cilex",
   "short_name": "Catálogo Cilex",
-  "description": "Consulta rápida de itens, códigos, fotos e localizações do Almoxarifado Cilex.",
+  "description": "Consulta rápida de itens, códigos, fotos, FDS e localizações do Almoxarifado Cilex.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

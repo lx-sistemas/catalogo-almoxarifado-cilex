@@ -10,7 +10,7 @@
     MAX_IMAGE_DIMENSION: 1080,
     IMAGE_JPEG_QUALITY: 0.78,
     MAX_PDF_BYTES: 12 * 1024 * 1024, // 12 MB
-    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v32',
+    STORAGE_CACHE_KEY: 'catalogo_estoque_api_cache_v33',
     THEME_STORAGE_KEY: 'catalogo_estoque_theme',
     SCROLL_STEP: 260
   };
@@ -101,6 +101,25 @@
     return str ? String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') : '';
   }
 
+  function parseSaldoValue(val) {
+    if (val === null || val === undefined || val === '') return null;
+    if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+    let s = String(val).trim().replace(/\s+/g, '');
+    if (!s) return null;
+    if (s.includes(',') && s.includes('.')) {
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else if (s.includes(',')) {
+      s = s.replace(',', '.');
+    }
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function formatSaldoBR(val) {
+    if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+    return val.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+  }
+
   function saveLocalCache() {
     try {
       const rawToSave = state.allItems.map(i => ({
@@ -111,7 +130,8 @@
         localizacao: i.localizacao,
         foto: (i.foto && i.foto.startsWith('data:')) ? '' : i.foto,
         foto2: (i.foto2 && i.foto2.startsWith('data:')) ? '' : i.foto2,
-        fds: i.fds || ''
+        fds: i.fds || '',
+        saldo: i.saldo !== undefined ? i.saldo : null
       }));
       localStorage.setItem(CONFIG.STORAGE_CACHE_KEY, JSON.stringify(rawToSave));
     } catch (e) {
@@ -373,6 +393,7 @@
       foto: String(i.foto || '').trim(),
       foto2: String(i.foto2 || '').trim(),
       fds: String(i.fds || '').trim(),
+      saldo: parseSaldoValue(i.saldo),
       searchIndex: normalizeString(`${i.codigo} ${i.descricao} ${i.familia} ${i.localizacao}`)
     })).filter(i => i.codigo || i.descricao);
 
@@ -533,6 +554,15 @@
             <span>📍 <span class="local-text">${escapeHtml(item.localizacao)}</span></span>
             ${state.isAuthenticated ? `<button type="button" class="btn-edit-local" title="Editar Localização">✏️</button>` : ''}
           </div>
+          ${state.isAuthenticated ? (() => {
+            const hasSaldo = item.saldo !== null && item.saldo !== undefined && Number.isFinite(item.saldo);
+            const saldoClass = !hasSaldo ? 'saldo-nd' : (item.saldo <= 0 ? 'saldo-zero' : '');
+            const saldoTexto = hasSaldo ? formatSaldoBR(item.saldo) : '—';
+            const saldoTitle = hasSaldo
+              ? `Saldo físico total (aba SALDO ATUAL): ${saldoTexto} ${item.unidade}`
+              : 'Item não localizado na aba SALDO ATUAL';
+            return `<div class="meta-box meta-box-saldo ${saldoClass}" title="${escapeHtml(saldoTitle)}">📦 Saldo: <span class="saldo-text">${escapeHtml(saldoTexto)}</span></div>`;
+          })() : ''}
         </div>
         
         <div class="card-actions-container"></div>
@@ -1466,6 +1496,7 @@
       foto: fotoEnviar || '',
       foto2: '',
       fds: '',
+      saldo: null,
       searchIndex: normalizeString(`${codigo} ${descricao} ${familia} ${localizacao}`)
     };
 

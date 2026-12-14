@@ -337,10 +337,12 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
   min-width: 0;
   width: auto;
   height: 36px !important;
-  font-size: 0.72rem !important;
-  padding: 0 5px !important;
-  gap: 3px !important;
+  font-size: 0.68rem !important;
+  padding: 0 4px !important;
+  gap: 2px !important;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* CORPO DOS CARDS COMUNS */
@@ -475,6 +477,38 @@ body.scrolled-down .filter-carousel-wrapper { max-height: 0; opacity: 0; padding
 .meta-box-local { background-color: #ffedd5; color: #c2410c; border: 1px solid #fed7aa; }
 [data-theme="dark"] .meta-box-codigo { background-color: rgba(2, 132, 199, 0.25); color: #ffffff; border: 1px solid rgba(56, 189, 248, 0.5); }
 [data-theme="dark"] .meta-box-local { background-color: rgba(194, 65, 12, 0.2); color: #fdba74; border: 1px solid rgba(194, 65, 12, 0.35); }
+
+/* SALDO FÍSICO (VISÍVEL APENAS PARA USUÁRIOS LOGADOS) */
+.meta-box-saldo {
+  background-color: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+.meta-box-saldo.saldo-zero {
+  background-color: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+.meta-box-saldo.saldo-nd {
+  background-color: var(--bg-input);
+  color: var(--text-muted);
+  border: 1px solid var(--border-color);
+}
+[data-theme="dark"] .meta-box-saldo {
+  background-color: rgba(22, 163, 74, 0.2);
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.4);
+}
+[data-theme="dark"] .meta-box-saldo.saldo-zero {
+  background-color: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+[data-theme="dark"] .meta-box-saldo.saldo-nd {
+  background-color: rgba(148, 163, 184, 0.14);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
 
 /* BOTÃO DE LÁPIS PARA EDITAR LOCALIZAÇÃO */
 .btn-edit-local {
